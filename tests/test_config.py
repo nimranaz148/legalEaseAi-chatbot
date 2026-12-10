@@ -1,8 +1,6 @@
 """
 Test configuration loading and law registry validation.
 """
-from pathlib import Path
-import pytest
 from core.config import load_laws, get_enabled_laws, get_settings
 from core.schema import LawConfig, Chunk, PageResult, AskRequest, AskResponse
 

@@ -4,7 +4,6 @@ Enforces zero law hardcoding across core/, api/, ui/.
 Fails if any law name, short name from laws.yaml or known statute phrases appear in source code.
 """
 from pathlib import Path
-import pytest
 from core.config import load_laws
 
 

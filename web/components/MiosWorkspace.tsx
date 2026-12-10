@@ -33,11 +33,13 @@ import {
   FolderPlus,
   UploadCloud,
   Database,
+  Lock,
 } from "lucide-react";
 import { ChatMessage } from "@/types/chat";
 import { Law, Health, UserDocument } from "@/types/api";
-import { getUserDocuments, indexUserDocument, deleteUserDocument } from "@/lib/api";
+import { getUserDocuments, indexUserDocument, deleteUserDocument, getMyPermissions, UserPermissionsResponse } from "@/lib/api";
 import { ask } from "@/lib/api";
+import { getLocalProfile } from "@/lib/supabase";
 
 export interface LegalMatter {
   id: string;
@@ -106,13 +108,28 @@ export function MiosWorkspace({
 
   // User uploaded documents in Qdrant Vector DB state
   const [userDocs, setUserDocs] = useState<UserDocument[]>([]);
+  const [myPerms, setMyPerms] = useState<UserPermissionsResponse | null>(null);
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
   const [uploadDocMsg, setUploadDocMsg] = useState<string | null>(null);
   const [uploadDocError, setUploadDocError] = useState<string | null>(null);
   const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
   const docFileInputRef = useRef<HTMLInputElement>(null);
 
+  const canViewUserDocs = Boolean(
+    myPerms && (myPerms.is_super_admin || myPerms.permissions?.knowledge_base?.can_view)
+  );
+  const canInsertUserDocs = Boolean(
+    myPerms && (myPerms.is_super_admin || myPerms.permissions?.knowledge_base?.can_insert)
+  );
+  const canDeleteUserDocs = Boolean(
+    myPerms && (myPerms.is_super_admin || myPerms.permissions?.knowledge_base?.can_delete)
+  );
+
   const refreshUserDocs = async () => {
+    if (!canViewUserDocs) {
+      setUserDocs([]);
+      return;
+    }
     try {
       const docs = await getUserDocuments();
       setUserDocs(docs);
@@ -122,11 +139,38 @@ export function MiosWorkspace({
   };
 
   useEffect(() => {
-    refreshUserDocs();
+    let isMounted = true;
+    const refreshPermissionsAndDocuments = async () => {
+      try {
+        const permissions = await getMyPermissions();
+        if (!isMounted) return;
+        setMyPerms(permissions);
+        const mayView = Boolean(
+          permissions.is_super_admin || permissions.permissions?.knowledge_base?.can_view
+        );
+        if (mayView) {
+          setUserDocs(await getUserDocuments());
+        } else {
+          setUserDocs([]);
+        }
+      } catch {
+        if (isMounted) {
+          setMyPerms(null);
+          setUserDocs([]);
+        }
+      }
+    };
+
+    void refreshPermissionsAndDocuments();
+    window.addEventListener("focus", refreshPermissionsAndDocuments);
+    return () => {
+      isMounted = false;
+      window.removeEventListener("focus", refreshPermissionsAndDocuments);
+    };
   }, []);
 
   const handleUploadAndIndex = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || !e.target.files[0]) return;
+    if (!canInsertUserDocs || !e.target.files || !e.target.files[0]) return;
     const file = e.target.files[0];
     setIsUploadingDoc(true);
     setUploadDocMsg(null);
@@ -155,6 +199,7 @@ export function MiosWorkspace({
   };
 
   const handleDeleteUserDoc = async (docId: string, filename: string) => {
+    if (!canDeleteUserDocs) return;
     if (!confirm(`Are you sure you want to permanently delete "${filename}" and all its vector chunks from the database?`)) return;
     setDeletingDocId(docId);
     try {
@@ -187,8 +232,8 @@ export function MiosWorkspace({
     {
       id: "matter-1",
       title: "Breach of contract & notice period inquiry",
-      client: "Adv. Farhan",
-      clientEmail: "farhan@legalcounsel.pk",
+      client: "Advocate Practitioner",
+      clientEmail: "counsel@legalease.pk",
       category: "client",
       status: "Active (3)",
       time: "10:24",
@@ -259,6 +304,28 @@ export function MiosWorkspace({
     }
   }, [externalMessages, activeMatterId]);
 
+  // Sync logged-in user profile into active matter client info
+  useEffect(() => {
+    try {
+      const profile = getLocalProfile();
+      if (profile && profile.full_name) {
+        setMatters((prev) =>
+          prev.map((m) =>
+            m.id === "matter-1"
+              ? {
+                  ...m,
+                  client: profile.full_name,
+                  clientEmail: profile.email || "counsel@legalease.pk",
+                }
+              : m
+          )
+        );
+      }
+    } catch {
+      // Ignore if localStorage unavailable
+    }
+  }, []);
+
   const activeMatter = useMemo(
     () => matters.find((m) => m.id === activeMatterId) || matters[0],
     [matters, activeMatterId]
@@ -309,11 +376,12 @@ export function MiosWorkspace({
   // Handle creating new legal inquiry matter
   const handleCreateNewInquiry = () => {
     const newId = `matter-${Date.now()}`;
+    const profile = getLocalProfile();
     const newMatter: LegalMatter = {
       id: newId,
       title: "New Legal Inquiry #" + (matters.length + 101),
-      client: "New Consultation",
-      clientEmail: "client@advisory.pk",
+      client: profile?.full_name || "Advocate Practitioner",
+      clientEmail: profile?.email || "counsel@legalease.pk",
       category: "client",
       status: "Active (3)",
       time: "Just now",
@@ -605,21 +673,30 @@ export function MiosWorkspace({
                 {/* 4. Custom Uploaded Documents Button */}
                 <button
                   type="button"
-                  onClick={() => setActiveModal("documents")}
+                  onClick={() => canViewUserDocs && setActiveModal("documents")}
+                  disabled={!canViewUserDocs}
                   className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition-colors ${
-                    activeModal === "documents"
+                    !canViewUserDocs
+                      ? "text-slate-500 opacity-60 cursor-not-allowed"
+                      : activeModal === "documents"
                       ? "bg-amber-500/20 text-white border border-amber-500/40"
                       : "text-slate-300 hover:text-white hover:bg-white/5"
                   }`}
-                  title="Upload, chunk, query, and delete custom legal documents in DB"
+                  title={canViewUserDocs ? "View custom legal documents in DB" : "Custom documents require knowledge_base view permission"}
                 >
                   <div className="flex items-center gap-2.5">
-                    <Database className="h-3.5 w-3.5 text-amber-400" />
-                    <span>My Documents (DB)</span>
+                    {canViewUserDocs ? (
+                      <Database className="h-3.5 w-3.5 text-amber-400" />
+                    ) : (
+                      <Lock className="h-3.5 w-3.5 text-amber-300" />
+                    )}
+                    <span>{canViewUserDocs ? "My Documents (DB)" : "My Documents Locked"}</span>
                   </div>
-                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-950 text-amber-300 border border-amber-800">
-                    {userDocs.length}
-                  </span>
+                  {canViewUserDocs && (
+                    <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-950 text-amber-300 border border-amber-800">
+                      {userDocs.length}
+                    </span>
+                  )}
                 </button>
               </div>
             </div>
@@ -991,7 +1068,7 @@ export function MiosWorkspace({
                                 <span className="font-semibold text-white">Section {c.section}</span>
                                 {c.quote && (
                                   <p className="italic text-slate-400 mt-0.5 line-clamp-2">
-                                    "{c.quote}"
+                                    &ldquo;{c.quote}&rdquo;
                                   </p>
                                 )}
                               </div>
@@ -1383,7 +1460,7 @@ export function MiosWorkspace({
       )}
 
       {/* ================= MODAL 4: USER DOCUMENTS (QDRANT VECTOR DB) ================= */}
-      {activeModal === "documents" && (
+      {activeModal === "documents" && canViewUserDocs && (
         <div className="absolute inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="w-full max-w-xl rounded-3xl bg-[#120f2e] border border-amber-500/30 p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-white/10">
@@ -1410,17 +1487,32 @@ export function MiosWorkspace({
               type="file"
               accept=".pdf,.png,.jpg,.jpeg,.txt"
               className="hidden"
+              disabled={!canInsertUserDocs}
               onChange={handleUploadAndIndex}
             />
 
             {/* Upload CTA Card */}
             <div
-              onClick={() => !isUploadingDoc && docFileInputRef.current?.click()}
-              className={`p-4 rounded-2xl border-2 border-dashed border-amber-500/40 bg-amber-950/10 hover:bg-amber-950/20 cursor-pointer flex flex-col items-center justify-center text-center gap-2 transition-all ${
+              onClick={() => canInsertUserDocs && !isUploadingDoc && docFileInputRef.current?.click()}
+              className={`p-4 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center text-center gap-2 transition-all ${
+                canInsertUserDocs
+                  ? "border-amber-500/40 bg-amber-950/10 hover:bg-amber-950/20 cursor-pointer"
+                  : "border-white/10 bg-white/[0.02] cursor-not-allowed opacity-70"
+              } ${
                 isUploadingDoc ? "opacity-60 cursor-not-allowed" : ""
               }`}
             >
-              {isUploadingDoc ? (
+              {!canInsertUserDocs ? (
+                <>
+                  <Lock className="h-6 w-6 text-amber-300" />
+                  <span className="text-xs font-bold text-amber-200">
+                    Upload & Index Locked for this role
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    An administrator can grant knowledge base insert permission.
+                  </span>
+                </>
+              ) : isUploadingDoc ? (
                 <>
                   <Loader2 className="h-6 w-6 text-amber-400 animate-spin" />
                   <span className="text-xs font-semibold text-amber-200">
@@ -1507,19 +1599,28 @@ export function MiosWorkspace({
                         >
                           Query Doc
                         </button>
-                        <button
-                          type="button"
-                          disabled={deletingDocId === doc.doc_id}
-                          onClick={() => handleDeleteUserDoc(doc.doc_id, doc.filename)}
-                          className="p-1.5 rounded-lg bg-red-950/40 border border-red-800 text-red-400 hover:bg-red-900/60 hover:text-white transition-colors disabled:opacity-50"
-                          title="Permanently delete from Qdrant Vector DB"
-                        >
-                          {deletingDocId === doc.doc_id ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Trash2 className="h-4 w-4" />
-                          )}
-                        </button>
+                        {canDeleteUserDocs ? (
+                          <button
+                            type="button"
+                            disabled={deletingDocId === doc.doc_id}
+                            onClick={() => handleDeleteUserDoc(doc.doc_id, doc.filename)}
+                            className="p-1.5 rounded-lg bg-red-950/40 border border-red-800 text-red-400 hover:bg-red-900/60 hover:text-white transition-colors disabled:opacity-50"
+                            title="Permanently delete from Qdrant Vector DB"
+                          >
+                            {deletingDocId === doc.doc_id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-4 w-4" />
+                            )}
+                          </button>
+                        ) : (
+                          <span
+                            className="p-1.5 rounded-lg border border-amber-500/20 text-amber-300/70"
+                            title="Deleting documents requires knowledge_base delete permission"
+                          >
+                            <Lock className="h-4 w-4" />
+                          </span>
+                        )}
                       </div>
                     </div>
                   ))}

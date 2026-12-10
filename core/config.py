@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     GEMINI_EMBED_MODEL: str = "gemini-embedding-001"
     EMBED_DIM: int = 768
     QDRANT_PATH: str = "qdrant_data"
+    QDRANT_URL: str = ""
+    QDRANT_API_KEY: str = ""
     COLLECTION_NAME: str = "legal_docs"
     API_URL: str = "http://127.0.0.1:8000"
     TOP_K: int = 5
@@ -18,6 +20,23 @@ class Settings(BaseSettings):
     OCR_PROVIDER: str = "gemini_vision"
     DISCLAIMER_TEXT: str = "Yeh sirf maloomati hai, qanooni mashwara nahi. This is general information, not legal advice."
     NO_DATA_TEXT: str = "Is bare mein mere paas data nahi hai. I do not have data on this in the loaded laws."
+    SUPABASE_URL: str = ""
+    SUPABASE_SECRET_KEY: str = ""
+    SUPABASE_PUBLISHABLE_KEY: str = ""
+    DATABASE_URL: Optional[str] = None
+    # Must be set in .env for any shared/deployed environment. If empty, an
+    # ephemeral random secret is generated per process (tokens die on restart).
+    JWT_SECRET: str = ""
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    # Comma-separated list of browser origins allowed to call the API.
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+    # Wireframe demo: seeds the 'new_user' account and lets role 'test_user'
+    # skip 2FA. Never enable outside local demos.
+    DEMO_MODE: bool = False
+    # Per-IP limit for the public LLM-backed endpoints (/summarize, /draft).
+    PUBLIC_LLM_RATE_LIMIT_PER_MINUTE: int = 10
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -33,6 +52,16 @@ def get_settings() -> Settings:
     global _settings
     if _settings is None:
         _settings = Settings()
+        if not _settings.JWT_SECRET:
+            import secrets
+            import warnings
+
+            warnings.warn(
+                "JWT_SECRET is not set; using an ephemeral random secret. "
+                "All tokens will be invalidated on restart. Set JWT_SECRET in .env.",
+                stacklevel=2,
+            )
+            _settings.JWT_SECRET = secrets.token_urlsafe(48)
     return _settings
 
 

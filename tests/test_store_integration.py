@@ -4,7 +4,6 @@ Verifies collection creation, deterministic UUID5 generation, upsert, search, an
 """
 import uuid
 import numpy as np
-import pytest
 from core.schema import Chunk
 from core.store import VectorStore
 

@@ -14,16 +14,17 @@ import {
   Database,
   Cpu,
 } from "lucide-react";
-import { indexUserDocument } from "@/lib/api";
+import { indexUserDocument, uploadDocumentToKnowledgeBase } from "@/lib/api";
 import { IndexDocumentResponse } from "@/types/api";
 
 interface UploadModalProps {
+  targetKb?: { id: string; name: string } | null;
   onClose: () => void;
-  onUploadSuccess: (newDoc: IndexDocumentResponse["document"]) => void;
+  onUploadSuccess: (newDoc?: any) => void;
   onInspectNewDoc: (docId: string, filename: string) => void;
 }
 
-export function UploadModal({ onClose, onUploadSuccess, onInspectNewDoc }: UploadModalProps) {
+export function UploadModal({ targetKb, onClose, onUploadSuccess, onInspectNewDoc }: UploadModalProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadStep, setUploadStep] = useState<number>(0);
@@ -57,14 +58,20 @@ export function UploadModal({ onClose, onUploadSuccess, onInspectNewDoc }: Uploa
       const stepTimer1 = setTimeout(() => setUploadStep(2), 1500); // Chunking
       const stepTimer2 = setTimeout(() => setUploadStep(3), 3000); // Embedding & Qdrant
 
-      const res = await indexUserDocument(selectedFile);
-
-      clearTimeout(stepTimer1);
-      clearTimeout(stepTimer2);
-      setUploadStep(4); // Done
-
-      setUploadedResult(res.document);
-      onUploadSuccess(res.document);
+      if (targetKb) {
+        const res = await uploadDocumentToKnowledgeBase(targetKb.id, selectedFile);
+        clearTimeout(stepTimer1);
+        clearTimeout(stepTimer2);
+        setUploadStep(4);
+        onUploadSuccess(res);
+      } else {
+        const res = await indexUserDocument(selectedFile);
+        clearTimeout(stepTimer1);
+        clearTimeout(stepTimer2);
+        setUploadStep(4); // Done
+        setUploadedResult(res.document);
+        onUploadSuccess(res.document);
+      }
     } catch (err: any) {
       const raw = String(err?.detail || err?.message || "Failed to index document.");
       if (raw.includes("429") || raw.includes("quota")) {

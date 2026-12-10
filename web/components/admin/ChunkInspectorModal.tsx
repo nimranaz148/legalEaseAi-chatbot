@@ -15,15 +15,17 @@ import {
   BookOpen,
 } from "lucide-react";
 import { Chunk } from "@/types/api";
-import { getDocumentChunks } from "@/lib/api";
+import { getDocumentChunks, getKnowledgeBaseChunks } from "@/lib/api";
 
 interface ChunkInspectorModalProps {
-  docId: string;
+  docId?: string;
+  kbId?: string;
   filename: string;
+  collectionName?: string;
   onClose: () => void;
 }
 
-export function ChunkInspectorModal({ docId, filename, onClose }: ChunkInspectorModalProps) {
+export function ChunkInspectorModal({ docId, kbId, filename, collectionName, onClose }: ChunkInspectorModalProps) {
   const [chunks, setChunks] = useState<Chunk[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -31,20 +33,38 @@ export function ChunkInspectorModal({ docId, filename, onClose }: ChunkInspector
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
+    let isMounted = true;
     async function fetchChunks() {
       setIsLoading(true);
-      setErrorMsg(null);
       try {
-        const res = await getDocumentChunks(docId);
-        setChunks(res.chunks || []);
+        let fetched: Chunk[] = [];
+        if (kbId) {
+          const res = await getKnowledgeBaseChunks(kbId);
+          fetched = res.chunks || [];
+        } else if (docId) {
+          const res = await getDocumentChunks(docId);
+          fetched = res.chunks || [];
+        }
+        if (isMounted) {
+          setChunks(fetched);
+          setErrorMsg(null);
+        }
       } catch (err: any) {
-        setErrorMsg(err?.message || "Failed to load document chunks from Qdrant.");
+        if (isMounted) {
+          const msg = err?.detail || err?.message || "Failed to load document chunks from Qdrant.";
+          setErrorMsg(msg);
+        }
       } finally {
-        setIsLoading(false);
+        if (isMounted) {
+          setIsLoading(false);
+        }
       }
     }
     fetchChunks();
-  }, [docId]);
+    return () => {
+      isMounted = false;
+    };
+  }, [docId, kbId]);
 
   const filteredChunks = chunks.filter((c) => {
     if (!searchQuery.trim()) return true;
@@ -113,11 +133,37 @@ export function ChunkInspectorModal({ docId, filename, onClose }: ChunkInspector
           </span>
         </div>
 
-        {/* Error Notification */}
-        {errorMsg && (
-          <div className="p-3 mb-3 rounded-xl bg-red-950/40 border border-red-800 text-xs text-red-300 flex items-center gap-2 shrink-0">
-            <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
-            <span>{errorMsg}</span>
+        {/* Error Notification (only shown when chunks could not be loaded) */}
+        {errorMsg && chunks.length === 0 && !isLoading && (
+          <div className="p-3 mb-3 rounded-xl bg-red-950/40 border border-red-800 text-xs text-red-300 flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg(null);
+                setIsLoading(true);
+                const fetcher = kbId
+                  ? getKnowledgeBaseChunks(kbId)
+                  : docId
+                  ? getDocumentChunks(docId)
+                  : Promise.resolve({ chunks: [] });
+                fetcher
+                  .then((res: any) => {
+                    setChunks(res.chunks || []);
+                    setErrorMsg(null);
+                  })
+                  .catch((err: any) => {
+                    setErrorMsg(err?.detail || err?.message || "Failed to load chunks.");
+                  })
+                  .finally(() => setIsLoading(false));
+              }}
+              className="px-2.5 py-1 rounded-lg bg-red-900/60 hover:bg-red-800 text-[11px] font-semibold text-white transition-colors"
+            >
+              Retry
+            </button>
           </div>
         )}
 
@@ -197,7 +243,7 @@ export function ChunkInspectorModal({ docId, filename, onClose }: ChunkInspector
         <div className="pt-4 mt-3 border-t border-white/10 flex items-center justify-between text-xs text-slate-400 shrink-0">
           <div className="flex items-center gap-1.5">
             <Sparkles className="h-3.5 w-3.5 text-[#D4FF58]" />
-            <span>Indexed in Qdrant collection: <code className="text-[#D4FF58]">pk_law_chunks</code></span>
+            <span>Indexed in Qdrant collection: <code className="text-[#D4FF58]">{collectionName || "legal_docs"}</code></span>
           </div>
           <button
             type="button"

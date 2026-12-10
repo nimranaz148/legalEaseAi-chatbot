@@ -2,9 +2,8 @@
 Unit tests for user document chunking, indexing, and deletion.
 100% Law-agnostic.
 """
-import pytest
 from core.schema import PageResult
-from core.user_docs import chunk_user_document, get_user_documents, delete_user_document
+from core.user_docs import chunk_user_document
 
 
 def test_chunk_user_document_sections():

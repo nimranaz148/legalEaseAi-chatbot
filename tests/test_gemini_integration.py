@@ -4,7 +4,7 @@ Verifies embedding generation contract, retry/backoff mechanism, and prompt hand
 """
 import pytest
 import numpy as np
-from core.llm import embed_texts, call_with_retry, generate_text
+from core.llm import embed_texts, call_with_retry
 
 
 def test_embed_texts_contract():

@@ -4,13 +4,27 @@ on:
   push:
     branches: [main]
     paths:
-      - "**"
+      - "api/**"
+      - "core/**"
+      - "tests/**"
+      - "evals/**"
+      - "ingest.py"
+      - "laws.yaml"
+      - "requirements.txt"
+      - "pytest.ini"
       - ".github/workflows/api.yml"
       - "scripts/verify.sh"
   pull_request:
     branches: [main]
     paths:
-      - "**"
+      - "api/**"
+      - "core/**"
+      - "tests/**"
+      - "evals/**"
+      - "ingest.py"
+      - "laws.yaml"
+      - "requirements.txt"
+      - "pytest.ini"
       - ".github/workflows/api.yml"
       - "scripts/verify.sh"
 
@@ -22,11 +36,17 @@ jobs:
   verify:
     name: verify.sh --lane api
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Install uv
-        uses: astral-sh/setup-uv@v3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
       - name: Verify
         run: bash scripts/verify.sh --lane api

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import {
   UploadCloud,
   FileText,
@@ -13,8 +13,9 @@ import {
   Sparkles,
   ArrowRight,
   Database,
+  Lock,
 } from "lucide-react";
-import { summarizeDocument, indexUserDocument } from "@/lib/api";
+import { summarizeDocument, indexUserDocument, getMyPermissions, UserPermissionsResponse } from "@/lib/api";
 import { SummarizeResponse, ApiError } from "@/types/api";
 
 interface SummarizeViewProps {
@@ -33,7 +34,31 @@ export function SummarizeView({ onAskFollowup }: SummarizeViewProps) {
   const [isIndexing, setIsIndexing] = useState(false);
   const [indexedMessage, setIndexedMessage] = useState<string | null>(null);
   const [indexError, setIndexError] = useState<string | null>(null);
+  const [myPerms, setMyPerms] = useState<UserPermissionsResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    const refreshPermissions = async () => {
+      try {
+        const permissions = await getMyPermissions();
+        if (isMounted) setMyPerms(permissions);
+      } catch {
+        if (isMounted) setMyPerms(null);
+      }
+    };
+
+    void refreshPermissions();
+    window.addEventListener("focus", refreshPermissions);
+    return () => {
+      isMounted = false;
+      window.removeEventListener("focus", refreshPermissions);
+    };
+  }, []);
+
+  const canIndexDocuments = Boolean(
+    myPerms && (myPerms.is_super_admin || myPerms.permissions?.knowledge_base?.can_insert)
+  );
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -106,7 +131,7 @@ export function SummarizeView({ onAskFollowup }: SummarizeViewProps) {
   };
 
   const handleIndexToDb = async () => {
-    if (!selectedFile) return;
+    if (!canIndexDocuments || !selectedFile) return;
     setIsIndexing(true);
     setIndexError(null);
     try {
@@ -299,11 +324,20 @@ export function SummarizeView({ onAskFollowup }: SummarizeViewProps) {
                 <button
                   type="button"
                   onClick={handleIndexToDb}
-                  disabled={isIndexing || !!indexedMessage}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-950/40 text-cyan-300 hover:text-white hover:bg-cyan-900/50 text-xs font-medium transition-colors disabled:opacity-50"
-                  title="Chunk and store this document in Qdrant Vector DB for Chat RAG"
+                  disabled={!canIndexDocuments || isIndexing || !!indexedMessage}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 ${
+                    canIndexDocuments
+                      ? "border-cyan-500/40 bg-cyan-950/40 text-cyan-300 hover:text-white hover:bg-cyan-900/50"
+                      : "border-amber-500/30 bg-amber-950/30 text-amber-300 cursor-not-allowed"
+                  }`}
+                  title={canIndexDocuments ? "Chunk and store this document in Qdrant Vector DB for Chat RAG" : "Indexing requires knowledge_base insert permission"}
                 >
-                  {isIndexing ? (
+                  {!canIndexDocuments ? (
+                    <>
+                      <Lock className="h-3.5 w-3.5" />
+                      <span>Indexing Locked</span>
+                    </>
+                  ) : isIndexing ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       <span>Indexing to DB...</span>

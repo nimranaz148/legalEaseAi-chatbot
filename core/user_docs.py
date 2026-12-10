@@ -5,7 +5,6 @@ chunk them semantically, store their embeddings in Qdrant Vector DB,
 query them with RAG, and permanently delete them on demand.
 100% Law-agnostic. Zero hardcoded statute names.
 """
-import io
 import json
 import logging
 import re
@@ -14,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-import fitz  # PyMuPDF
+import pymupdf as fitz
 from core.config import get_settings
 from core.extract import should_use_ocr
 from core.llm import embed_texts
@@ -193,7 +192,8 @@ def chunk_user_document(
 def index_user_document(
     content_bytes: bytes,
     filename: str,
-    max_ocr_pages: int = 6
+    max_ocr_pages: int = 6,
+    collection_name: Optional[str] = None
 ) -> dict:
     """
     Parses, extracts/OCRs, chunks, embeds, and stores a user document in Qdrant.
@@ -311,13 +311,29 @@ def index_user_document(
     chunk_texts = [c.text for c in chunks]
     embeddings = embed_texts(chunk_texts, task_type="RETRIEVAL_DOCUMENT")
 
-    with VectorStore() as store:
-        store.upsert_chunks(chunks, embeddings)
+    target_col = collection_name or get_settings().COLLECTION_NAME
+    with VectorStore(collection_name=target_col) as store:
+        store.upsert_chunks(chunks, embeddings, collection_name=target_col)
+
+    # Save chunks backup to disk for instant inspection
+    try:
+        chunks_cache_dir = Path("data/user_chunks")
+        chunks_cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_path = chunks_cache_dir / f"{doc_id}.json"
+        with cache_path.open("w", encoding="utf-8") as f:
+            json.dump([c.model_dump() for c in chunks], f, indent=2, ensure_ascii=False)
+        if collection_name:
+            col_cache_path = chunks_cache_dir / f"{collection_name}.json"
+            with col_cache_path.open("w", encoding="utf-8") as f:
+                json.dump([c.model_dump() for c in chunks], f, indent=2, ensure_ascii=False)
+    except Exception as e:
+        logger.warning("Could not cache user chunks to disk: %s", e)
 
     # Record in registry
     doc_record = {
         "doc_id": doc_id,
         "filename": filename,
+        "collection_name": collection_name,
         "page_count": len(pages),
         "total_pdf_pages": total_pdf_pages if is_pdf else len(pages),
         "chunk_count": len(chunks),
@@ -327,16 +343,17 @@ def index_user_document(
     registry.append(doc_record)
     _save_registry(registry)
 
-    logger.info("Successfully indexed user document '%s' (%s) with %d chunks.", filename, doc_id, len(chunks))
+    logger.info("Successfully indexed user document '%s' (%s) into collection '%s' with %d chunks.", filename, doc_id, target_col, len(chunks))
     return doc_record
 
 
-def delete_user_document(doc_id: str) -> bool:
+def delete_user_document(doc_id: str, collection_name: Optional[str] = None) -> bool:
     """
     Deletes all chunks for the given doc_id from Qdrant Vector DB
     and removes the document from the registry.
     """
-    with VectorStore() as store:
+    target_col = collection_name or get_settings().COLLECTION_NAME
+    with VectorStore(collection_name=target_col) as store:
         store.delete_by_law(doc_id)
 
     registry = _load_registry()
@@ -347,7 +364,36 @@ def delete_user_document(doc_id: str) -> bool:
     return True
 
 
-def get_document_chunks(doc_id: str) -> list[Chunk]:
-    """Retrieves all indexed chunks for a user document from Qdrant."""
-    with VectorStore() as store:
-        return store.get_chunks_by_law(doc_id)
+def get_document_chunks(doc_id: str, collection_name: Optional[str] = None) -> list[Chunk]:
+    """Retrieves all indexed chunks for a user document or collection from Qdrant, with disk cache fallback."""
+    chunks: list[Chunk] = []
+    target_col = collection_name or get_settings().COLLECTION_NAME
+    try:
+        with VectorStore(collection_name=target_col) as store:
+            if collection_name:
+                chunks = store.get_collection_chunks(collection_name)
+            else:
+                chunks = store.get_chunks_by_law(doc_id)
+            if chunks:
+                chunks_cache_dir = Path("data/user_chunks")
+                chunks_cache_dir.mkdir(parents=True, exist_ok=True)
+                cache_path = chunks_cache_dir / f"{doc_id}.json"
+                with cache_path.open("w", encoding="utf-8") as f:
+                    json.dump([c.model_dump() for c in chunks], f, indent=2, ensure_ascii=False)
+                return chunks
+    except Exception as e:
+        logger.warning("Error fetching chunks from Qdrant for %s (col=%s): %s. Trying disk cache.", doc_id, target_col, e)
+
+    # Disk cache fallback
+    cache_path = Path("data/user_chunks") / f"{doc_id}.json"
+    if not cache_path.is_file() and collection_name:
+        cache_path = Path("data/user_chunks") / f"{collection_name}.json"
+    if cache_path.is_file():
+        try:
+            with cache_path.open("r", encoding="utf-8") as f:
+                raw_data = json.load(f)
+                return [Chunk(**item) for item in raw_data]
+        except Exception as e:
+            logger.warning("Error reading chunks cache from %s: %s", cache_path, e)
+
+    return chunks

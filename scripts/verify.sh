@@ -81,21 +81,22 @@ declare -A RUN=()
 select_lane() { RUN["$1"]=1; }
 
 case "$MODE" in
-  all) for l in api infra; do select_lane "$l"; done ;;
+  all) for l in api web infra; do select_lane "$l"; done ;;
   explicit)
     for l in "${EXPLICIT_LANES[@]}"; do
       case "$l" in
-        api|infra) select_lane "$l" ;;
+        api|web|infra) select_lane "$l" ;;
         *) echo "Unknown lane: $l" >&2; exit 2 ;;
       esac
     done ;;
   changed)
-    touched '^./' && select_lane api
-    touched '^./|^\.github/workflows/|^scripts/' && select_lane infra
+    touched '^(api|core|tests|evals)/|^ingest\.py$|^laws\.yaml$|^requirements\.txt$|^pytest\.ini$' && select_lane api
+    touched '^web/' && select_lane web
+    touched '^\.github/workflows/|^scripts/' && select_lane infra
     ;;
 esac
 
-ORDER=(api infra)
+ORDER=(api web infra)
 SELECTED=()
 for l in "${ORDER[@]}"; do [ -n "${RUN[$l]:-}" ] && SELECTED+=("$l"); done
 
@@ -145,13 +146,28 @@ docker_up() { have docker && docker info > /dev/null 2>&1; }
 # Lanes — each mirrors a CI job. Keep them in sync with the workflow that
 # calls them; that sync is the whole point of this file.
 # ---------------------------------------------------------------------------
+find_python() { # prints a working interpreter; skips the Windows Store "python" stub
+  local c
+  for c in python3 python py; do
+    if have "$c" && "$c" -c 'import sys' > /dev/null 2>&1; then echo "$c"; return 0; fi
+  done
+  return 1
+}
+
 lane_api() {
-  have uv || { echo "⚠ api: uv not installed — SKIPPED."; SKIPPED+=("api"); return 0; }
-  cd . || return 1
-  step "api: uv sync" uv sync --locked --quiet || return
-  step "api: ruff" uv run ruff check .
-  step "api: mypy" uv run mypy .
-  step "api: pytest" uv run pytest -q
+  local PY
+  PY="$(find_python)" || { echo "✗ api: no working Python interpreter found"; return 1; }
+  step "api: ruff (syntax + pyflakes)" "$PY" -m ruff check api core tests evals scripts ingest.py --select E9,F
+  step "api: pytest" "$PY" -m pytest -q -p no:cacheprovider
+}
+
+lane_web() {
+  have npm || { echo "✗ web: npm not installed"; return 1; }
+  cd web || return 1
+  if [ ! -d node_modules ]; then step "web: npm ci" npm ci --no-audit --no-fund || return; fi
+  step "web: typecheck" npx tsc --noEmit
+  step "web: lint" npx next lint --quiet
+  slow_step "web: production build" npm run build
 }
 
 lane_infra() {

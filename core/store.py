@@ -4,6 +4,7 @@ Enforces deterministic UUID5 point IDs, cosine distance, and metadata payload in
 """
 import logging
 from pathlib import Path
+import time
 from typing import Optional
 import uuid
 import numpy as np
@@ -21,17 +22,42 @@ def get_point_uuid(chunk_id: str) -> str:
 
 
 class VectorStore:
-    def __init__(self, qdrant_path: Optional[str] = None):
+    def __init__(self, qdrant_path: Optional[str] = None, collection_name: Optional[str] = None):
         settings = get_settings()
         self.path = qdrant_path or settings.QDRANT_PATH
-        self.collection_name = settings.COLLECTION_NAME
+        self.collection_name = collection_name or settings.COLLECTION_NAME
         self.dim = settings.EMBED_DIM
-        Path(self.path).mkdir(parents=True, exist_ok=True)
+        self.client = None
+
+        # 1. If explicit QDRANT_URL is set (e.g. in .env) or localhost:6333, test if genuinely reachable
+        target_url = settings.QDRANT_URL or "http://localhost:6333"
         try:
-            self.client = QdrantClient(path=self.path)
+            candidate = QdrantClient(
+                url=target_url,
+                api_key=settings.QDRANT_API_KEY or None,
+                timeout=1.5
+            )
+            # Active ping to verify port is actually listening and healthy
+            candidate.get_collections()
+            self.client = candidate
+            return
         except Exception as e:
+            logger.info("Qdrant server at %s not responding (%s). Falling back seamlessly to local disk mode.", target_url, e)
+
+        # 2. Fallback to local disk mode (qdrant_data/)
+        Path(self.path).mkdir(parents=True, exist_ok=True)
+        last_err = None
+        for attempt in range(4):
+            try:
+                self.client = QdrantClient(path=self.path)
+                break
+            except Exception as e:
+                last_err = e
+                time.sleep(0.25 * (attempt + 1))
+        
+        if self.client is None:
             raise RuntimeError(
-                f"Failed to open Qdrant in local disk mode at '{self.path}': {e}. "
+                f"Failed to open Qdrant in local disk mode at '{self.path}': {last_err}. "
                 "Notice: Local mode holds a file lock. Stop the FastAPI server or any running ingest processes."
             )
 
@@ -45,53 +71,55 @@ class VectorStore:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
 
-    def ensure_collection(self):
+    def ensure_collection(self, collection_name: Optional[str] = None):
         """Creates collection if not present; validates dimensions if existing."""
+        target_col = collection_name or self.collection_name
         collections = self.client.get_collections().collections
-        exists = any(c.name == self.collection_name for c in collections)
+        exists = any(c.name == target_col for c in collections)
 
         if exists:
-            info = self.client.get_collection(self.collection_name)
+            info = self.client.get_collection(target_col)
             current_dim = info.config.params.vectors.size
             if current_dim != self.dim:
                 raise ValueError(
-                    f"Qdrant collection '{self.collection_name}' has dimension {current_dim}, "
+                    f"Qdrant collection '{target_col}' has dimension {current_dim}, "
                     f"but EMBED_DIM is configured as {self.dim}. Never mix vector dimensions."
                 )
             return
 
-        logger.info("Creating Qdrant collection '%s' (dim=%d, Cosine)...", self.collection_name, self.dim)
+        logger.info("Creating Qdrant collection '%s' (dim=%d, Cosine)...", target_col, self.dim)
         self.client.create_collection(
-            collection_name=self.collection_name,
+            collection_name=target_col,
             vectors_config=models.VectorParams(size=self.dim, distance=models.Distance.COSINE)
         )
 
         # Create payload indexes for fast filtering
         try:
             self.client.create_payload_index(
-                collection_name=self.collection_name,
+                collection_name=target_col,
                 field_name="law_id",
                 field_schema=models.PayloadSchemaType.KEYWORD
             )
             self.client.create_payload_index(
-                collection_name=self.collection_name,
+                collection_name=target_col,
                 field_name="section",
                 field_schema=models.PayloadSchemaType.KEYWORD
             )
             self.client.create_payload_index(
-                collection_name=self.collection_name,
+                collection_name=target_col,
                 field_name="status",
                 field_schema=models.PayloadSchemaType.KEYWORD
             )
         except Exception as e:
             logger.debug("Payload index creation notice: %s", e)
 
-    def upsert_chunks(self, chunks: list[Chunk], embeddings: np.ndarray):
+    def upsert_chunks(self, chunks: list[Chunk], embeddings: np.ndarray, collection_name: Optional[str] = None):
         """Upserts chunks with deterministic UUID5 IDs and vector payloads."""
         if not chunks:
             return
 
-        self.ensure_collection()
+        target_col = collection_name or self.collection_name
+        self.ensure_collection(target_col)
         points = []
         for chunk, vector in zip(chunks, embeddings):
             p_id = get_point_uuid(chunk.id)
@@ -108,9 +136,45 @@ class VectorStore:
         batch_size = 100
         for i in range(0, len(points), batch_size):
             batch = points[i:i + batch_size]
-            self.client.upsert(collection_name=self.collection_name, points=batch)
+            self.client.upsert(collection_name=target_col, points=batch)
 
-        logger.info("Upserted %d points into '%s'", len(points), self.collection_name)
+        logger.info("Upserted %d points into '%s'", len(points), target_col)
+
+    def delete_collection(self, collection_name: str) -> bool:
+        """Permanently deletes a collection from Qdrant."""
+        try:
+            collections = self.client.get_collections().collections
+            if any(c.name == collection_name for c in collections):
+                self.client.delete_collection(collection_name=collection_name)
+                logger.info("Deleted Qdrant collection '%s'", collection_name)
+                return True
+        except Exception as e:
+            logger.warning("Could not delete collection %s from Qdrant: %s", collection_name, e)
+        return False
+
+    def get_collection_chunks(self, collection_name: str, limit: int = 200) -> list[Chunk]:
+        """Retrieves all chunks from a specific collection in Qdrant."""
+        try:
+            self.ensure_collection(collection_name)
+            res, _ = self.client.scroll(
+                collection_name=collection_name,
+                limit=limit,
+                with_payload=True,
+                with_vectors=False
+            )
+            return [Chunk(**p.payload) for p in res if p.payload]
+        except Exception as e:
+            logger.warning("Error scrolling chunks from collection %s: %s", collection_name, e)
+            return []
+
+    def get_collection_count(self, collection_name: str) -> int:
+        """Returns total vector count for a specific collection."""
+        try:
+            self.ensure_collection(collection_name)
+            info = self.client.get_collection(collection_name)
+            return info.points_count or 0
+        except Exception:
+            return 0
 
     def search(
         self,
@@ -164,8 +228,6 @@ class VectorStore:
     def get_chunk(self, law_id: str, section: str) -> Optional[Chunk]:
         """Fetch a specific chunk by law_id and section number."""
         self.ensure_collection()
-        target_id = f"{law_id}:{section}"
-
         res = self.client.scroll(
             collection_name=self.collection_name,
             scroll_filter=models.Filter(
@@ -202,7 +264,7 @@ class VectorStore:
     def delete_by_law(self, law_id: str) -> int:
         """Deletes all points associated with a specific law_id."""
         self.ensure_collection()
-        res = self.client.delete(
+        self.client.delete(
             collection_name=self.collection_name,
             points_selector=models.Filter(
                 must=[models.FieldCondition(key="law_id", match=models.MatchValue(value=law_id))]

@@ -36,9 +36,11 @@ Our own addition to the teacher's pipeline: **structure-aware (section-wise) chu
 | OCR | Pluggable provider. Default: Gemini Vision. Alternative: pytesseract (needs the Tesseract .exe on Windows) |
 | LLM (cleaning, query rewrite, answers) | Gemini via `google-genai` SDK. Model name read from env `GEMINI_LLM_MODEL` (user checks the current free model in Google AI Studio) |
 | Embeddings | `gemini-embedding-001` via `google-genai`, `output_dimensionality=768`, L2-normalize vectors after generation. Use task type `RETRIEVAL_DOCUMENT` for chunks and `RETRIEVAL_QUERY` for questions. Model name from env `GEMINI_EMBED_MODEL` (default `gemini-embedding-001`) |
-| Vector DB | Qdrant, **local disk mode**: `QdrantClient(path="qdrant_data")`. No Docker |
+| Vector DB | Qdrant (Docker `http://localhost:6333` with local disk mode fallback `qdrant_data/`) |
 | Backend | FastAPI + uvicorn |
-| Frontend | Streamlit (talks to the backend over HTTP) |
+| Authentication | Custom JWT Auth (`pyjwt`, `bcrypt`) — Access Token (60m) + Refresh Token (30d) |
+| User Database | Supabase PostgreSQL (`public.users` and `public.knowledge_bases` for isolated multi-tenant collections) with local SQLite fallback |
+| Frontend | Next.js 14 (`web/`) & Legacy Streamlit (`ui_legacy/`) (talks to backend over HTTP) |
 | Config | `laws.yaml` (laws registry) + `.env` (secrets/settings) |
 | Tests | pytest |
 | OS | Developer is on **Windows**. Use `pathlib`, avoid shell-specific tricks, UTF-8 everywhere (`encoding="utf-8"`) |

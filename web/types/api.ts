@@ -60,6 +60,16 @@ export interface UserDocument {
   created_at: string;
 }
 
+export interface KnowledgeBase {
+  id: string;
+  user_id: string;
+  collection_name: string;
+  display_name: string;
+  doc_count: number;
+  chunk_count: number;
+  created_at: string;
+}
+
 export interface IndexDocumentResponse {
   status: string;
   message: string;
@@ -120,3 +130,32 @@ export interface SummarizeResponse {
   summary: string;
   disclaimer: string;
 }
+
+export interface Role {
+  id: string;
+  name: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RolePermission {
+  id?: string;
+  role_id: string;
+  resource: "user_detail" | "knowledge_base" | "role_management" | "permission_matrix" | string;
+  can_view: boolean;
+  can_insert: boolean;
+  can_edit: boolean;
+  can_delete: boolean;
+  updated_at?: string;
+}
+
+export interface UserRoleSummary {
+  id: string;
+  email: string;
+  full_name: string;
+  role: string;
+  created_at: string;
+  updated_at?: string;
+}
+

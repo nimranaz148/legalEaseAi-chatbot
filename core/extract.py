@@ -6,7 +6,7 @@ import json
 import logging
 from pathlib import Path
 from typing import Optional
-import fitz  # PyMuPDF
+import pymupdf as fitz
 from core.schema import PageResult
 from core.ocr import transcribe_page_image
 

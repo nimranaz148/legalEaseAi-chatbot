@@ -53,3 +53,8 @@ htmlcov/
 web/node_modules/
 web/.next/
 web/.env*.local
+
+# Runtime databases & per-user uploads (contain password hashes, 2FA secrets, user content)
+data/users.db
+data/*.db
+data/user_chunks/

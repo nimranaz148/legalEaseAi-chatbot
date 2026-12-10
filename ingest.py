@@ -234,9 +234,9 @@ def cmd_eval(args: argparse.Namespace) -> int:
     with eval_file.open("r", encoding="utf-8") as f:
         cases = [json.loads(line) for line in f if line.strip()]
 
-    print(f"\n===============================================================================")
+    print("\n===============================================================================")
     print(f" BENCHMARK EVALUATION SUITE: {law_id.upper()} ({len(cases)} cases)")
-    print(f"===============================================================================")
+    print("===============================================================================")
 
     in_scope_cases = [c for c in cases if c.get("type") == "in_scope"]
     out_of_scope_cases = [c for c in cases if c.get("type") == "out_of_scope"]

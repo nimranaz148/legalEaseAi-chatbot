@@ -1,7 +1,6 @@
 """
 Integration tests for FastAPI endpoints (api/main.py).
 """
-import pytest
 from fastapi.testclient import TestClient
 from api.main import app
 

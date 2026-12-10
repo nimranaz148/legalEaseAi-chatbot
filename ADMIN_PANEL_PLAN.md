@@ -1,5 +1,7 @@
 # 🏛️ LegalEase Admin Panel & Knowledge Base Implementation Plan
 
+> **Status note (2026-12-10):** This plan is implemented. Authentication ended up as **custom FastAPI JWT + mandatory TOTP 2FA** (`api/auth.py`, `core/security.py`), with users stored in Supabase Postgres when configured and SQLite (`data/users.db`) as fallback — not Supabase Auth as Module A below describes. See `context/progress-tracker.md` for current status.
+
 Based on the architectural workflow diagram from your Eraser.io whiteboard, here is the complete system design and step-by-step implementation plan.
 
 ---
@@ -13,10 +15,10 @@ flowchart TD
         ChatPage --> QueryRAG["Qdrant Vector DB + Gemini QA"]
     end
 
-    subgraph AUTH_LAYER ["Authentication Layer (Supabase)"]
+    subgraph AUTH_LAYER ["Custom Authentication Layer (FastAPI + JWT)"]
         AdminUser["Admin / Advocate / Researcher"] --> LoginPage["/login (Login & Signup)"]
-        LoginPage --> SupabaseAuth["Supabase Auth (auth.users)"]
-        SupabaseAuth --> SupabaseDB["Supabase PostgreSQL (public.profiles)"]
+        LoginPage --> CustomAuth["FastAPI Custom JWT Auth (/auth/login, /auth/register)"]
+        CustomAuth --> SupabaseDB["Supabase PostgreSQL (public.users)"]
     end
 
     subgraph ADMIN_PANEL ["Admin Panel (/admin)"]
@@ -27,19 +29,40 @@ flowchart TD
             UserDetails --> UpdateBtn["Update Profile Modal<br>(Edits saved to Supabase DB)"]
         end
 
-        subgraph KB_SECTION ["Module 2: Knowledge Base Management"]
-            AdminDashboard --> KBList["Knowledge Base Library<br>(List of Documents + Chunk Counts)"]
-            KBList --> DeleteBtn["Delete Action (Trash icon)<br>Removes from Qdrant & Registry"]
-            KBList --> CreateBtn["+ Create / Upload Button"]
+        subgraph KB_SECTION ["Module 2: Knowledge Base Management & Data Separation"]
+            AdminDashboard --> KBList["Isolated Collections Grid<br>(List of User's Collections + Chunks)"]
+            KBList --> DeleteBtn["Delete Action (Trash icon)<br>Removes from Qdrant & Supabase"]
+            KBList --> CreateBtn["+ Create Knowledge Base Button"]
             
-            CreateBtn --> UploadModal["Knowledge Base Upload Modal"]
-            UploadModal --> PDFUpload["PDF File Upload"]
-            PDFUpload --> IngestionEngine["Extraction (PyMuPDF) -> Semantic Chunking"]
-            IngestionEngine --> ChunkViewer["Chunk Inspector Display<br>(Shows generated chunks live!)"]
-            IngestionEngine --> QdrantSync["Embeddings -> Qdrant Vector DB"]
+            CreateBtn --> CreateModal["Create KB Modal<br>(Enters Collection Name)"]
+            CreateModal --> QdrantCreate["Creates Dedicated Qdrant Collection"]
+            CreateModal --> DBMap["Maps Collection to user_id in Supabase"]
+            CreateModal --> PDFUpload["PDF File Upload (Optional / On-Demand)"]
+            PDFUpload --> IngestionEngine["Extraction (PyMuPDF) -> Semantic Chunking -> Gemini 768-dim"]
+            IngestionEngine --> QdrantSync["Embeddings -> Dedicated Qdrant Collection"]
+            KBList --> ChunkViewer["Chunk Inspector Modal<br>(Inspects Chunks in that Specific Collection)"]
         end
     end
 ```
+
+---
+
+## 2. Multi-Tenant Data Separation Architecture
+
+### Table `public.knowledge_bases`
+- `id` (UUID - Primary Key)
+- `user_id` (UUID - references `public.users.id`) -> **User 1 aur User 2 ka data 100% isolated**
+- `collection_name` (Text - Unique Qdrant collection name, e.g. `kb_<slug>_<hash>`)
+- `display_name` (Text - User's chosen collection name, e.g. "section 304", "Labor Law")
+- `doc_count` (Integer)
+- `chunk_count` (Integer)
+- `created_at` (Timestamptz)
+
+### Per-User Isolation Guarantees
+1. `GET /knowledge-bases` extracts `user_id` directly from the authenticated JWT token.
+2. User 2 can never view, inspect, or delete User 1's collections.
+3. Every knowledge base collection exists physically as a distinct collection in Docker Qdrant, viewable live in `http://localhost:6333/dashboard`.
+
 
 ---
 

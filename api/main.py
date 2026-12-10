@@ -3,9 +3,11 @@ FastAPI Backend Application for Legal Assistant RAG.
 Exposes health, law catalog, search QA, and chunk inspection endpoints.
 100% Law-agnostic.
 """
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from typing import Optional
-from fastapi import FastAPI, HTTPException, status, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, status, UploadFile, File, Form, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from core.config import get_settings, get_enabled_laws
 from core.schema import AskRequest, AskResponse, Chunk, DraftRequest, DraftResponse, SummarizeResponse
@@ -16,6 +18,12 @@ from core.llm import generate_text
 from core.ocr import ocr_gemini_vision
 from core.extract import should_use_ocr
 from core.user_docs import get_user_documents, index_user_document, delete_user_document, get_document_chunks
+from api.auth import auth_router, get_current_user
+from api.knowledge_bases import kb_router
+from api.roles import roles_router
+from api.logs import logs_router
+from api.revisions import revisions_router
+from core.rbac_db import check_user_permission
 
 settings = get_settings()
 
@@ -40,11 +48,47 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(auth_router, prefix="/auth", tags=["auth"])
+app.include_router(kb_router, prefix="/knowledge-bases", tags=["knowledge-bases"])
+app.include_router(roles_router, prefix="/roles", tags=["roles"])
+app.include_router(logs_router, tags=["logs"])
+app.include_router(revisions_router, tags=["revisions"])
+
+
+_llm_request_log: dict[str, deque] = defaultdict(deque)
+
+
+def public_llm_rate_limit(request: Request) -> None:
+    """Per-IP sliding-window limit for unauthenticated endpoints that spend Gemini quota."""
+    limit = get_settings().PUBLIC_LLM_RATE_LIMIT_PER_MINUTE
+    if limit <= 0:
+        return
+    key = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    window = _llm_request_log[key]
+    while window and now - window[0] > 60:
+        window.popleft()
+    if len(window) >= limit:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests. Please wait a minute and try again.",
+        )
+    window.append(now)
+
+
+def require_knowledge_base_permission(current_user: dict, action: str) -> None:
+    user_role = current_user.get("role", "user")
+    if not check_user_permission(user_role, "knowledge_base", action):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied: knowledge_base {action} permission required.",
+        )
 
 
 @app.get("/health")
@@ -75,14 +119,19 @@ def health_check():
 
 
 @app.get("/documents")
-def list_user_documents():
+def list_user_documents(current_user: dict = Depends(get_current_user)):
     """Returns list of currently indexed user documents."""
+    require_knowledge_base_permission(current_user, "view")
     return get_user_documents()
 
 
 @app.post("/documents/index")
-async def index_document_endpoint(file: UploadFile = File(...)):
+async def index_document_endpoint(
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+):
     """Indexes an uploaded PDF, scanned document, or text file into Qdrant."""
+    require_knowledge_base_permission(current_user, "insert")
     if not file:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No file uploaded.")
     content_bytes = await file.read()
@@ -104,8 +153,9 @@ async def index_document_endpoint(file: UploadFile = File(...)):
 
 
 @app.delete("/documents/{doc_id}")
-def delete_document_endpoint(doc_id: str):
+def delete_document_endpoint(doc_id: str, current_user: dict = Depends(get_current_user)):
     """Deletes an indexed user document and all its chunks from Qdrant vector DB."""
+    require_knowledge_base_permission(current_user, "delete")
     try:
         delete_user_document(doc_id)
         return {
@@ -118,8 +168,9 @@ def delete_document_endpoint(doc_id: str):
 
 
 @app.get("/documents/{doc_id}/chunks")
-def get_user_doc_chunks_endpoint(doc_id: str):
+def get_user_doc_chunks_endpoint(doc_id: str, current_user: dict = Depends(get_current_user)):
     """Returns all indexed chunks for a user document to inspect in the Admin Panel."""
+    require_knowledge_base_permission(current_user, "view")
     try:
         chunks = get_document_chunks(doc_id)
         return {
@@ -176,7 +227,7 @@ def get_laws_catalog():
     return catalog
 
 
-@app.post("/ask", response_model=AskResponse)
+@app.post("/ask", response_model=AskResponse, dependencies=[Depends(public_llm_rate_limit)])
 def ask_question(request: AskRequest):
     """
     Executes hybrid retrieval, context QA, and citation verification.
@@ -256,7 +307,7 @@ DRAFT_SYSTEM_PROMPT = (
 )
 
 
-@app.post("/summarize", response_model=SummarizeResponse)
+@app.post("/summarize", response_model=SummarizeResponse, dependencies=[Depends(public_llm_rate_limit)])
 async def summarize_document(
     file: Optional[UploadFile] = File(None),
     raw_text: Optional[str] = Form(None),
@@ -356,7 +407,7 @@ async def summarize_document(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Summary generation error: {err_msg}")
 
 
-@app.post("/draft", response_model=DraftResponse)
+@app.post("/draft", response_model=DraftResponse, dependencies=[Depends(public_llm_rate_limit)])
 def draft_document(request: DraftRequest):
     """
     Generates a formal legal draft or template based on user requirements.
