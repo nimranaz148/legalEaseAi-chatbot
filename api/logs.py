@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from api.auth import get_current_user
+from api.auth import require_audit_log_access
 from core.user_db import get_login_logs
 from core.logs_db import (
     get_user_detail_logs,
@@ -72,7 +72,7 @@ class RoleLogItem(BaseModel):
 @logs_router.get("/login", response_model=List[LoginLogItem])
 def get_login_activity_logs(
     limit: int = Query(100, ge=1, le=500),
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    current_user: Dict[str, Any] = Depends(require_audit_log_access),
 ):
     """Returns login and logout audit trail logs."""
     logs = get_login_logs(limit=limit)
@@ -91,7 +91,7 @@ def get_login_activity_logs(
 
 
 @logs_router.get("/login/export-csv")
-def export_login_csv(current_user: Dict[str, Any] = Depends(get_current_user)):
+def export_login_csv(current_user: Dict[str, Any] = Depends(require_audit_log_access)):
     """Exports login and logout logs as CSV."""
     csv_content = export_logs_to_csv_string("login")
     return Response(
@@ -106,7 +106,7 @@ def export_login_csv(current_user: Dict[str, Any] = Depends(get_current_user)):
 @logs_router.get("/user-detail", response_model=List[UserDetailLogItem])
 def get_user_detail_activity_logs(
     limit: int = Query(100, ge=1, le=500),
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    current_user: Dict[str, Any] = Depends(require_audit_log_access),
 ):
     """Returns audit trail for user detail changes."""
     logs = get_user_detail_logs(limit=limit)
@@ -126,7 +126,7 @@ def get_user_detail_activity_logs(
 
 
 @logs_router.get("/user-detail/export-csv")
-def export_user_detail_csv(current_user: Dict[str, Any] = Depends(get_current_user)):
+def export_user_detail_csv(current_user: Dict[str, Any] = Depends(require_audit_log_access)):
     """Exports user detail changing logs as CSV."""
     csv_content = export_logs_to_csv_string("user_detail")
     return Response(
@@ -141,7 +141,7 @@ def export_user_detail_csv(current_user: Dict[str, Any] = Depends(get_current_us
 @logs_router.get("/knowledge-base", response_model=List[KbLogItem])
 def get_knowledge_base_activity_logs(
     limit: int = Query(100, ge=1, le=500),
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    current_user: Dict[str, Any] = Depends(require_audit_log_access),
 ):
     """Returns audit trail for Knowledge Base activities."""
     logs = get_kb_logs(limit=limit)
@@ -160,7 +160,7 @@ def get_knowledge_base_activity_logs(
 
 
 @logs_router.get("/knowledge-base/export-csv")
-def export_knowledge_base_csv(current_user: Dict[str, Any] = Depends(get_current_user)):
+def export_knowledge_base_csv(current_user: Dict[str, Any] = Depends(require_audit_log_access)):
     """Exports knowledge base activity logs as CSV."""
     csv_content = export_logs_to_csv_string("knowledge_base")
     return Response(
@@ -175,7 +175,7 @@ def export_knowledge_base_csv(current_user: Dict[str, Any] = Depends(get_current
 @logs_router.get("/role-management", response_model=List[RoleLogItem])
 def get_role_activity_logs_endpoint(
     limit: int = Query(100, ge=1, le=500),
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    current_user: Dict[str, Any] = Depends(require_audit_log_access),
 ):
     """Returns audit trail for Role Management and Permission Matrix changes."""
     logs = get_role_activity_logs(limit=limit)
@@ -194,7 +194,7 @@ def get_role_activity_logs_endpoint(
 
 
 @logs_router.get("/role-management/export-csv")
-def export_role_management_csv(current_user: Dict[str, Any] = Depends(get_current_user)):
+def export_role_management_csv(current_user: Dict[str, Any] = Depends(require_audit_log_access)):
     """Exports role management activity logs as CSV."""
     csv_content = export_logs_to_csv_string("role_management")
     return Response(

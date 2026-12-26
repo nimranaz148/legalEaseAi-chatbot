@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     DEMO_MODE: bool = False
     # Per-IP limit for the public LLM-backed endpoints (/summarize, /draft).
     PUBLIC_LLM_RATE_LIMIT_PER_MINUTE: int = 10
+    # Brute-force protection: failed password / 2FA attempts allowed per
+    # account inside the lockout window before further attempts get HTTP 429.
+    LOGIN_MAX_FAILED_ATTEMPTS: int = 5
+    LOGIN_LOCKOUT_MINUTES: int = 15
 
     model_config = SettingsConfigDict(
         env_file=".env",

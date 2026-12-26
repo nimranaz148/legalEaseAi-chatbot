@@ -17,8 +17,14 @@ from core.answer import generate_answer
 from core.llm import generate_text
 from core.ocr import ocr_gemini_vision
 from core.extract import should_use_ocr
-from core.user_docs import get_user_documents, index_user_document, delete_user_document, get_document_chunks
-from api.auth import auth_router, get_current_user
+from core.user_docs import (
+    get_user_documents,
+    index_user_document,
+    delete_user_document,
+    get_document_chunks,
+    filter_documents_for_user,
+)
+from api.auth import auth_router, get_current_user, get_optional_user
 from api.knowledge_bases import kb_router
 from api.roles import roles_router
 from api.logs import logs_router
@@ -82,6 +88,17 @@ def public_llm_rate_limit(request: Request) -> None:
     window.append(now)
 
 
+def _visible_documents(user: Optional[dict], include_all_for_admin: bool = False) -> list[dict]:
+    return filter_documents_for_user(get_user_documents(), user, include_all_for_admin=include_all_for_admin)
+
+
+def _require_document_access(doc_id: str, current_user: dict) -> None:
+    """404 (not 403) for documents the caller may not access, so ids do not leak."""
+    allowed = {d.get("doc_id") for d in _visible_documents(current_user, include_all_for_admin=True)}
+    if doc_id not in allowed:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+
 def require_knowledge_base_permission(current_user: dict, action: str) -> None:
     user_role = current_user.get("role", "user")
     if not check_user_permission(user_role, "knowledge_base", action):
@@ -122,7 +139,7 @@ def health_check():
 def list_user_documents(current_user: dict = Depends(get_current_user)):
     """Returns list of currently indexed user documents."""
     require_knowledge_base_permission(current_user, "view")
-    return get_user_documents()
+    return _visible_documents(current_user, include_all_for_admin=True)
 
 
 @app.post("/documents/index")
@@ -141,7 +158,8 @@ async def index_document_endpoint(
     try:
         record = index_user_document(
             content_bytes=content_bytes,
-            filename=file.filename or "uploaded_document.pdf"
+            filename=file.filename or "uploaded_document.pdf",
+            owner_id=str(current_user["id"]),
         )
         return {
             "status": "ok",
@@ -156,6 +174,7 @@ async def index_document_endpoint(
 def delete_document_endpoint(doc_id: str, current_user: dict = Depends(get_current_user)):
     """Deletes an indexed user document and all its chunks from Qdrant vector DB."""
     require_knowledge_base_permission(current_user, "delete")
+    _require_document_access(doc_id, current_user)
     try:
         delete_user_document(doc_id)
         return {
@@ -171,6 +190,7 @@ def delete_document_endpoint(doc_id: str, current_user: dict = Depends(get_curre
 def get_user_doc_chunks_endpoint(doc_id: str, current_user: dict = Depends(get_current_user)):
     """Returns all indexed chunks for a user document to inspect in the Admin Panel."""
     require_knowledge_base_permission(current_user, "view")
+    _require_document_access(doc_id, current_user)
     try:
         chunks = get_document_chunks(doc_id)
         return {
@@ -187,7 +207,7 @@ def get_user_doc_chunks_endpoint(doc_id: str, current_user: dict = Depends(get_c
 
 
 @app.get("/laws")
-def get_laws_catalog():
+def get_laws_catalog(current_user: Optional[dict] = Depends(get_optional_user)):
     """
     Returns list of enabled laws with indexed chunk counts.
     Powers frontend filters without hardcoding statute names.
@@ -209,8 +229,8 @@ def get_laws_catalog():
                 "is_user_doc": False
             })
 
-        user_docs = get_user_documents()
-        for doc in user_docs:
+        # Only the caller's own uploads; anonymous callers see statutes only.
+        for doc in _visible_documents(current_user):
             doc_id = doc.get("doc_id", "")
             count = store.count_by_law(doc_id)
             catalog.append({
@@ -228,7 +248,7 @@ def get_laws_catalog():
 
 
 @app.post("/ask", response_model=AskResponse, dependencies=[Depends(public_llm_rate_limit)])
-def ask_question(request: AskRequest):
+def ask_question(request: AskRequest, current_user: Optional[dict] = Depends(get_optional_user)):
     """
     Executes hybrid retrieval, context QA, and citation verification.
     """
@@ -236,12 +256,18 @@ def ask_question(request: AskRequest):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Question cannot be empty.")
 
     try:
-        search_law_ids = request.law_ids
-        if search_law_ids is not None:
-            user_docs = get_user_documents()
-            user_doc_ids = [d["doc_id"] for d in user_docs if "doc_id" in d]
-            if user_doc_ids:
-                search_law_ids = list(set(search_law_ids + user_doc_ids))
+        # Explicit allow-list: enabled statutes + the caller's own documents.
+        # Never pass None/[] to retrieval, which would search every document.
+        enabled_ids = list(get_enabled_laws().keys())
+        own_doc_ids = [d["doc_id"] for d in _visible_documents(current_user) if d.get("doc_id")]
+        allowed = set(enabled_ids) | set(own_doc_ids)
+        if request.law_ids is None:
+            search_law_ids = enabled_ids + own_doc_ids
+        else:
+            requested = [lid for lid in request.law_ids if lid in allowed]
+            search_law_ids = list(dict.fromkeys(requested + own_doc_ids))
+        if not search_law_ids:
+            return generate_answer(question=request.question, chunks=[])
 
         chunks, debug_retrieved, rewritten = retrieve_relevant_chunks(
             question=request.question,
@@ -274,8 +300,16 @@ def ask_question(request: AskRequest):
 
 
 @app.get("/chunks/{law_id}/{section}", response_model=Chunk)
-def get_statutory_chunk(law_id: str, section: str):
-    """Retrieves full chunk payload for citation drawers."""
+def get_statutory_chunk(law_id: str, section: str, current_user: Optional[dict] = Depends(get_optional_user)):
+    """Retrieves full chunk payload for citation drawers.
+    Statute chunks are public; uploaded-document chunks only for their owner/admins."""
+    if law_id not in get_enabled_laws():
+        allowed = {d.get("doc_id") for d in _visible_documents(current_user, include_all_for_admin=True)}
+        if law_id not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Statutory section '{section}' not found in law '{law_id}'."
+            )
     with VectorStore() as store:
         chunk = store.get_chunk(law_id, section)
         if not chunk:

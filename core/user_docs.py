@@ -50,6 +50,22 @@ def get_user_documents() -> list[dict]:
     return _load_registry()
 
 
+def filter_documents_for_user(docs: list[dict], user: Optional[dict], include_all_for_admin: bool = False) -> list[dict]:
+    """Returns the documents `user` may access.
+
+    Anonymous callers get nothing. A user gets the documents they own. With
+    `include_all_for_admin`, admins also get every document (management views);
+    legacy records without an owner are therefore reachable only by admins.
+    """
+    if not user:
+        return []
+    user_id = str(user.get("id", ""))
+    is_admin = (user.get("role") or "").strip().lower() in {"super_admin", "admin"}
+    if include_all_for_admin and is_admin:
+        return list(docs)
+    return [d for d in docs if user_id and str(d.get("owner_id") or "") == user_id]
+
+
 def chunk_user_document(
     pages: list[PageResult],
     doc_id: str,
@@ -193,10 +209,13 @@ def index_user_document(
     content_bytes: bytes,
     filename: str,
     max_ocr_pages: int = 6,
-    collection_name: Optional[str] = None
+    collection_name: Optional[str] = None,
+    owner_id: Optional[str] = None,
 ) -> dict:
     """
     Parses, extracts/OCRs, chunks, embeds, and stores a user document in Qdrant.
+    `owner_id` is the uploading user's id; only that user (and admins) may see,
+    search or delete the document.
     """
     if len(content_bytes) == 0:
         raise ValueError("Uploaded file is empty.")
@@ -333,6 +352,7 @@ def index_user_document(
     doc_record = {
         "doc_id": doc_id,
         "filename": filename,
+        "owner_id": owner_id,
         "collection_name": collection_name,
         "page_count": len(pages),
         "total_pdf_pages": total_pdf_pages if is_pdf else len(pages),

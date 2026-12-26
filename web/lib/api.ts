@@ -80,7 +80,7 @@ export async function getLaws(): Promise<Law[]> {
   try {
     const res = await fetch(`${BASE_PREFIX}/laws`, {
       method: "GET",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
       cache: "no-store",
     });
     return await handleResponse<Law[]>(res);
@@ -97,8 +97,8 @@ export async function ask(request: AskRequest): Promise<AskResponse> {
     const res = await fetch(`${BASE_PREFIX}/ask`, {
       method: "POST",
       headers: {
+        ...getAuthHeaders(),
         "Content-Type": "application/json",
-        Accept: "application/json",
       },
       body: JSON.stringify(request),
     });
@@ -115,7 +115,7 @@ export async function getChunk(lawId: string, section: string): Promise<Chunk> {
   try {
     const res = await fetch(`${BASE_PREFIX}/chunks/${encodeURIComponent(lawId)}/${encodeURIComponent(section)}`, {
       method: "GET",
-      headers: { Accept: "application/json" },
+      headers: getAuthHeaders(),
     });
     return await handleResponse<Chunk>(res);
   } catch (err) {
@@ -247,7 +247,7 @@ export async function getDocumentChunks(docId: string): Promise<DocumentChunksRe
 
 // ================= Per-User Isolated Knowledge Bases =================
 
-function getAuthHeaders(): HeadersInit {
+function getAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = { Accept: "application/json" };
   const token = getAccessToken();
   if (token) {

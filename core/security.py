@@ -127,7 +127,7 @@ def get_totp_token(secret: str, interval: int = 30) -> str:
     return str(truncated_hash % 1000000).zfill(6)
 
 
-def verify_totp(secret: str, code: str, window: int = 2, interval: int = 30) -> bool:
+def verify_totp(secret: str, code: str, window: int = 1, interval: int = 30) -> bool:
     """Verifies a 6-digit TOTP code within a +/- window time steps."""
     clean_code = str(code).strip()
     if len(clean_code) != 6 or not clean_code.isdigit():
@@ -167,6 +167,10 @@ def create_2fa_temp_token(user_id: str, email: str, secret: Optional[str] = None
     """
     Creates a signed temporary JWT token for the 2FA verification step.
     Valid for 10 minutes only. Cannot be used to access protected API endpoints.
+
+    The payload is signed, not encrypted: anyone holding the token can read it.
+    Pass `secret` ONLY for first-time 2FA enrollment (the secret is shown to the
+    user as a QR code anyway). Never pass an already-enrolled user's secret.
     """
     settings = get_settings()
     now = datetime.now(timezone.utc)

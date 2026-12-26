@@ -7,7 +7,8 @@ from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
-from api.auth import get_current_user
+from api.auth import ADMIN_ROLES, get_current_user
+from core.rbac_db import check_user_permission
 from core.revisions_db import (
     get_all_revisions,
     compute_revision_diff,
@@ -15,6 +16,30 @@ from core.revisions_db import (
 )
 
 revisions_router = APIRouter(prefix="/revisions", tags=["Revisions & Diff"])
+
+
+def _role(user: Dict[str, Any]) -> str:
+    return (user.get("role") or "user").strip().lower()
+
+
+def require_revision_view(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    role = _role(current_user)
+    if role in ADMIN_ROLES or check_user_permission(role, "role_management", "view"):
+        return current_user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Access denied: revision history requires an administrator role.",
+    )
+
+
+def require_revision_reverse(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    role = _role(current_user)
+    if role == "super_admin" or check_user_permission(role, "role_management", "edit"):
+        return current_user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Access denied: reversing a revision requires role_management edit permission.",
+    )
 
 
 # ================= Response Models =================
@@ -61,13 +86,13 @@ class ReverseResponse(BaseModel):
 # ================= Endpoints =================
 
 @revisions_router.get("", response_model=List[RevisionListItem])
-def list_revisions(current_user: Dict[str, Any] = Depends(get_current_user)):
+def list_revisions(current_user: Dict[str, Any] = Depends(require_revision_view)):
     """Returns list of all recorded revisions with status and timestamp."""
     return get_all_revisions()
 
 
 @revisions_router.get("/{revision_id}/diff", response_model=RevisionDiffResponse)
-def get_diff(revision_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
+def get_diff(revision_id: str, current_user: Dict[str, Any] = Depends(require_revision_view)):
     """Computes structured line-by-line diff between revision's before and after states."""
     diff_data = compute_revision_diff(revision_id)
     if not diff_data:
@@ -79,7 +104,7 @@ def get_diff(revision_id: str, current_user: Dict[str, Any] = Depends(get_curren
 
 
 @revisions_router.post("/{revision_id}/reverse", response_model=ReverseResponse)
-def reverse_revision_endpoint(revision_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
+def reverse_revision_endpoint(revision_id: str, current_user: Dict[str, Any] = Depends(require_revision_reverse)):
     """Executes rollback on revision and marks it reversed."""
     user_email = current_user.get("email", "admin")
     res = reverse_revision(revision_id, reversed_by=user_email)

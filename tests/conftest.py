@@ -9,3 +9,15 @@ os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-not-for-production")
 os.environ["DEMO_MODE"] = "true"
 # Keep the public LLM rate limit out of the way of functional tests.
 os.environ["PUBLIC_LLM_RATE_LIMIT_PER_MINUTE"] = "0"
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _reset_login_guard():
+    """Failed-login counters are process-wide; isolate them per test."""
+    from core import login_guard
+
+    login_guard.clear_all()
+    yield
+    login_guard.clear_all()

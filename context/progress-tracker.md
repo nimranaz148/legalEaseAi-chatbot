@@ -6,10 +6,10 @@ Update this file after every completed task. Anyone reading it should immediatel
 
 ## Current Status
 
-**Phase:** Phase 11 — Production Readiness & Security Hardening (Completed)
-**Last completed:** Task 52 — Verification harness repaired (api + web lanes, CI aligned); `verify.sh --all` PASSED with **66/66** tests, typecheck, lint and production build.
+**Phase:** Phase 12 — Critical Security Fixes (Completed)
+**Last completed:** Task 53 — Critical security fixes (2FA secret leak, audit-log/revision RBAC, login lockout, document ownership, embedding fallback).
 **In progress:** None.
-**Next:** Developer actions under "Needs a human" (secrets in `.env`, Supabase migration, DEMO_MODE decision), then user acceptance testing in browser.
+**Next:** High-priority audit items (revisions are mock-only, proxy-aware rate limiting, X-Forwarded-For trust, Supabase/SQLite split-brain, upload size limits, error-detail leaks, refresh-token revocation), then developer actions under "Needs a human" (secrets in `.env`, Supabase migration, DEMO_MODE decision), then user acceptance testing in browser.
 **Blockers:** None in code.
 
 ---
@@ -113,10 +113,16 @@ Update this file after every completed task. Anyone reading it should immediatel
 - [x] 51 Security hardening: no OTP leak on login, `DEMO_MODE` gates demo account + test_user 2FA bypass, no hardcoded JWT secret, CORS allow-list, per-IP rate limit on public LLM endpoints; 4 regression tests.
 - [x] 52 Verification harness: fixed lane detection, api lane (ruff + pytest), new web lane (tsc, lint, build), CI workflows aligned, missing Python deps added, ESLint configured, runtime DB gitignored.
 
+## Phase 12 — Critical Security Fixes (Senior Audit 2026-12-27)
+
+- [x] 53 Critical fixes: (1) 2FA temp token no longer carries an enrolled user's TOTP secret, verify ignores token secrets once enrolled, TOTP window ±1; (2) audit logs + revisions require an admin role, reverse requires super_admin/role_management edit; (3) password + 2FA brute-force lockout (5 failures / 15 min, HTTP 429); (4) uploaded documents scoped to their owner in /ask, /laws, /chunks, /documents (admins manage all); (5) no silent hash-embedding fallback on Gemini 429. 20 regression tests in `tests/test_critical_security.py`.
+
 ## Needs a human
 
 - Set `JWT_SECRET` (long random string) in `.env`, and add `JWT_SECRET=`, `CORS_ORIGINS=`, `DEMO_MODE=`, `PUBLIC_LLM_RATE_LIMIT_PER_MINUTE=` to `.env.example` (agent is denied access to env files).
 - Decide whether local demos need `DEMO_MODE=true` (seeded `new_user/new_user1234`, test_user skips 2FA). Existing `data/users.db` already contains `new_user`; delete that row if it should not exist.
+- Legacy uploaded documents in `data/user_documents.json` have no `owner_id`: after Task 53 only admins can see/delete them and nobody's /ask searches them. Re-upload them as the intended owner, or add `owner_id` to each record.
+- Login lockout state is in-process memory: with more than one API worker/host it needs a shared store (e.g. Redis).
 - Remote Supabase production migration approval when deploying live to cloud environment (local SQLite fallback and local schema fully verified).
 
 ---

@@ -38,8 +38,19 @@ from core.user_db import (
     get_login_logs,
 )
 from core.logs_db import log_user_detail_change
+from core import login_guard
 
 auth_router = APIRouter()
+
+ADMIN_ROLES = {"super_admin", "admin"}
+
+
+def _too_many_attempts() -> HTTPException:
+    minutes = get_settings().LOGIN_LOCKOUT_MINUTES
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=f"Too many failed attempts. Try again in {minutes} minutes.",
+    )
 
 
 # ================= Pydantic Schemas =================
@@ -165,6 +176,36 @@ def get_current_user(authorization: Optional[str] = Header(None)) -> Dict[str, A
     return user
 
 
+def get_optional_user(authorization: Optional[str] = Header(None)) -> Optional[Dict[str, Any]]:
+    """Returns the authenticated user, or None for anonymous / invalid sessions.
+    For public endpoints that show extra (owned) data to signed-in users."""
+    if not authorization:
+        return None
+    try:
+        return get_current_user(authorization)
+    except HTTPException:
+        return None
+
+
+def is_admin_user(user: Optional[Dict[str, Any]]) -> bool:
+    return bool(user) and (user.get("role") or "").strip().lower() in ADMIN_ROLES
+
+
+def require_audit_log_access(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    """Audit logs hold every user's email, IP and device: admins only, or a role
+    granted both role_management and user_detail view (matches the admin UI)."""
+    role = (current_user.get("role") or "user").strip().lower()
+    if role in ADMIN_ROLES or (
+        check_user_permission(role, "role_management", "view")
+        and check_user_permission(role, "user_detail", "view")
+    ):
+        return current_user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Access denied: audit log access requires an administrator role.",
+    )
+
+
 def _format_user_profile(user: Dict[str, Any]) -> UserProfile:
     return UserProfile(
         id=str(user["id"]),
@@ -250,9 +291,14 @@ def login(request: LoginRequest, req: Request):
     client_ip = (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "127.0.0.1")).split(",")[0]
     user_agent = req.headers.get("user-agent", "Browser")
 
+    pwd_key = f"pwd:{clean_email}"
+    if login_guard.is_locked(pwd_key):
+        raise _too_many_attempts()
+
     user = get_user_by_email(clean_email)
 
     if not user or not verify_password(request.password, user.get("password_hash", "")):
+        login_guard.record_failure(pwd_key)
         log_login_attempt(
             email=clean_email,
             status="failed",
@@ -265,6 +311,7 @@ def login(request: LoginRequest, req: Request):
             detail="Invalid email or password.",
         )
 
+    login_guard.reset(pwd_key)
     user_id = str(user["id"])
     is_2fa_setup = bool(user.get("two_factor_enabled"))
     existing_secret = user.get("two_factor_secret")
@@ -293,10 +340,18 @@ def login(request: LoginRequest, req: Request):
             user=_format_user_profile(user),
         )
 
-    # If client supplied 2FA code directly in login
+    # If client supplied 2FA code directly in login (only valid once 2FA is enrolled)
     if request.code:
-        secret_to_check = existing_secret or generate_totp_secret()
-        if not verify_totp(secret_to_check, request.code):
+        if not (is_2fa_setup and existing_secret):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Two-factor authentication is not set up yet. Log in without a code to enroll.",
+            )
+        tfa_key = f"2fa:{user_id}"
+        if login_guard.is_locked(tfa_key):
+            raise _too_many_attempts()
+        if not verify_totp(existing_secret, request.code):
+            login_guard.record_failure(tfa_key)
             log_login_attempt(
                 email=clean_email,
                 status="2fa_code_failed",
@@ -308,8 +363,7 @@ def login(request: LoginRequest, req: Request):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid or expired 2FA verification code.",
             )
-        if not is_2fa_setup:
-            set_user_2fa(user_id, secret_to_check, enabled=True)
+        login_guard.reset(tfa_key)
 
         log_login_attempt(
             email=clean_email,
@@ -335,7 +389,8 @@ def login(request: LoginRequest, req: Request):
 
     # Mandatory 2FA Flow: Return Challenge
     if is_2fa_setup and existing_secret:
-        temp_token = create_2fa_temp_token(user_id, user["email"], secret=existing_secret)
+        # Never embed an enrolled secret: the temp token is readable by the client.
+        temp_token = create_2fa_temp_token(user_id, user["email"])
         log_login_attempt(
             email=clean_email,
             status="2fa_prompted",
@@ -398,14 +453,24 @@ def verify_two_factor(payload: TwoFactorVerifyRequest, req: Request):
             detail="User not found."
         )
 
-    secret = user.get("two_factor_secret") or pending_secret
+    # An enrolled user is always checked against the stored secret; a pending
+    # secret from the token is only honoured during first-time enrollment.
+    if user.get("two_factor_enabled") and user.get("two_factor_secret"):
+        secret = user["two_factor_secret"]
+    else:
+        secret = pending_secret
     if not secret:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No 2FA secret found."
         )
 
+    tfa_key = f"2fa:{user_id}"
+    if login_guard.is_locked(tfa_key):
+        raise _too_many_attempts()
+
     if not verify_totp(secret, payload.code):
+        login_guard.record_failure(tfa_key)
         log_login_attempt(
             email=email,
             status="2fa_code_failed",
@@ -417,6 +482,8 @@ def verify_two_factor(payload: TwoFactorVerifyRequest, req: Request):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or expired verification code. Please check your authenticator code."
         )
+
+    login_guard.reset(tfa_key)
 
     # If not enabled yet, activate it now!
     if not user.get("two_factor_enabled"):
@@ -450,7 +517,7 @@ def verify_two_factor(payload: TwoFactorVerifyRequest, req: Request):
 
 
 @auth_router.get("/logs", response_model=List[LoginLogResponse])
-def get_system_login_logs(current_user: Dict[str, Any] = Depends(get_current_user)):
+def get_system_login_logs(current_user: Dict[str, Any] = Depends(require_audit_log_access)):
     """Retrieves login history audit logs for the admin dashboard."""
     logs = get_login_logs(limit=100)
     return [
@@ -468,7 +535,7 @@ def get_system_login_logs(current_user: Dict[str, Any] = Depends(get_current_use
 
 
 @auth_router.get("/logs/export-csv")
-def export_login_logs_csv(current_user: Dict[str, Any] = Depends(get_current_user)):
+def export_login_logs_csv(current_user: Dict[str, Any] = Depends(require_audit_log_access)):
     """Exports login logs as a standard CSV spreadsheet file."""
     logs = get_login_logs(limit=1000)
     lines = ["id,user_id,email,status,ip_address,user_agent,login_time"]

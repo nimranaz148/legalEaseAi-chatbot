@@ -54,6 +54,12 @@ def test_admin_can_insert_and_delete_legacy_documents(monkeypatch):
         lambda **kwargs: {"doc_id": "userdoc_test", "filename": "test.txt", "chunk_count": 1},
     )
     monkeypatch.setattr(main_module, "delete_user_document", lambda doc_id: True)
+    # Delete now checks the document exists in the registry (ownership check).
+    monkeypatch.setattr(
+        main_module,
+        "get_user_documents",
+        lambda: [{"doc_id": "userdoc_test", "filename": "test.txt", "owner_id": "someone-else"}],
+    )
     try:
         indexed = client.post(
             "/documents/index",

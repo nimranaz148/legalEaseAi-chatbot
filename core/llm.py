@@ -96,7 +96,8 @@ def embed_texts(texts: list[str], task_type: str = "RETRIEVAL_DOCUMENT") -> np.n
     """
     Generates 768-dimensional L2-normalized embeddings for a list of strings.
     task_type: 'RETRIEVAL_DOCUMENT' for indexing chunks, 'RETRIEVAL_QUERY' for user queries.
-    Falls back gracefully to deterministic pseudo-embeddings if quota exceeded or offline.
+    Without GEMINI_API_KEY (offline tests) it returns deterministic pseudo-embeddings;
+    with a key, any API failure (including 429) is raised, never masked.
     """
     if not texts:
         return np.empty((0, 768), dtype=np.float32)
@@ -148,11 +149,14 @@ def embed_texts(texts: list[str], task_type: str = "RETRIEVAL_DOCUMENT") -> np.n
         norms[norms == 0] = 1.0
         return arr / norms
     except Exception as e:
+        # Never fall back to hash embeddings when a key IS configured: they live in a
+        # different vector space from the Gemini vectors already in Qdrant, so search
+        # would silently return wrong chunks and any index written now would be
+        # permanently mixed. Fail loudly; callers map 429/quota to HTTP 503.
         err_str = str(e).lower()
         if "429" in err_str or "quota" in err_str or "resource_exhausted" in err_str:
-            logger.warning("Gemini embedding rate limit/quota reached (%s). Using deterministic semantic embeddings fallback.", e)
-            return _generate_deterministic_embeddings(texts)
-        raise e
+            logger.error("Gemini embedding rate limit/quota reached: %s", e)
+        raise
 
 
 def generate_text(prompt: str, system_instruction: Optional[str] = None, json_mode: bool = False) -> str:

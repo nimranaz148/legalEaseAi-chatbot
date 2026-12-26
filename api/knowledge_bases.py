@@ -150,7 +150,8 @@ async def upload_document_to_knowledge_base(
         doc_record = index_user_document(
             content_bytes=content,
             filename=file.filename,
-            collection_name=col_name
+            collection_name=col_name,
+            owner_id=str(current_user["id"]),
         )
 
         # Update knowledge base stats
