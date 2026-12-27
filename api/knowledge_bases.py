@@ -25,6 +25,7 @@ from core.user_db import (
     delete_knowledge_base,
 )
 from core.logs_db import log_kb_activity
+from api.http_utils import error_response, read_upload_limited
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +137,7 @@ async def upload_document_to_knowledge_base(
             detail="Knowledge base not found or access denied."
         )
 
-    content = await file.read()
+    content = await read_upload_limited(file)
     if len(content) == 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -175,11 +176,7 @@ async def upload_document_to_knowledge_base(
             "knowledge_base": updated_kb
         }
     except Exception as e:
-        logger.exception("Error indexing document into KB %s: %s", kb_id, e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to process and index document: {str(e)}"
-        )
+        raise error_response(e, "Failed to process and index document", logger)
 
 
 @kb_router.get("/{kb_id}/chunks")

@@ -121,8 +121,7 @@ def get_user_detail_logs(limit: int = 50, offset: int = 0) -> List[Dict[str, Any
     _init_logs_tables()
     if _is_supabase_live():
         res = _supabase_request(f"user_detail_logs?select=*&order=created_at.desc&limit={limit}&offset={offset}")
-        if res and isinstance(res, list) and len(res) > 0:
-            return res
+        return res or []
 
     with sqlite3.connect(_get_sqlite_db_path()) as conn:
         conn.row_factory = sqlite3.Row
@@ -186,8 +185,7 @@ def get_kb_logs(limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
     _init_logs_tables()
     if _is_supabase_live():
         res = _supabase_request(f"knowledge_base_logs?select=*&order=created_at.desc&limit={limit}&offset={offset}")
-        if res and isinstance(res, list) and len(res) > 0:
-            return res
+        return res or []
 
     with sqlite3.connect(_get_sqlite_db_path()) as conn:
         conn.row_factory = sqlite3.Row
@@ -251,8 +249,7 @@ def get_role_activity_logs(limit: int = 50, offset: int = 0) -> List[Dict[str, A
     _init_logs_tables()
     if _is_supabase_live():
         res = _supabase_request(f"role_management_logs?select=*&order=created_at.desc&limit={limit}&offset={offset}")
-        if res and isinstance(res, list) and len(res) > 0:
-            return res
+        return res or []
 
     with sqlite3.connect(_get_sqlite_db_path()) as conn:
         conn.row_factory = sqlite3.Row

@@ -142,6 +142,7 @@ def get_role_by_id(role_id: str) -> Optional[Dict[str, Any]]:
         res = _supabase_request(f"roles?id=eq.{role_id}&select=*", method="GET")
         if res and isinstance(res, list) and len(res) > 0:
             return res[0]
+        return None
 
     db_path = _get_sqlite_db_path()
     with sqlite3.connect(db_path) as conn:
@@ -169,6 +170,7 @@ def get_role_by_name(name: str) -> Optional[Dict[str, Any]]:
         res = _supabase_request(f"roles?name=eq.{encoded}&select=*", method="GET")
         if res and isinstance(res, list) and len(res) > 0:
             return res[0]
+        return None
 
     db_path = _get_sqlite_db_path()
     with sqlite3.connect(db_path) as conn:
@@ -322,7 +324,7 @@ def get_role_permissions(role_id: str) -> List[Dict[str, Any]]:
             for p in res:
                 existing_perms[p["resource"]] = p
 
-    if not existing_perms:
+    if not existing_perms and not _is_supabase_live():
         db_path = _get_sqlite_db_path()
         with sqlite3.connect(db_path) as conn:
             conn.row_factory = sqlite3.Row
@@ -484,8 +486,8 @@ def get_system_permissions() -> List[Dict[str, Any]]:
     # 1. Supabase attempt
     if _is_supabase_live():
         sb_res = _supabase_request("system_permissions?select=*")
-        if sb_res is not None and isinstance(sb_res, list) and len(sb_res) > 0:
-            return sb_res
+        found = {r["resource"]: bool(r.get("is_enabled", True)) for r in (sb_res or [])}
+        return [{"resource": res, "is_enabled": found.get(res, True)} for res in RESOURCES]
 
     # 2. SQLite fallback
     db_path = _get_sqlite_db_path()

@@ -32,6 +32,13 @@ from core.user_db import (
     update_user_role,
 )
 from core.logs_db import log_role_activity, log_user_detail_change
+from core.revisions_db import PERMISSION_MATRIX, SYSTEM_PERMISSION, record_revision
+
+
+def _matrix_snapshot(matrix: List[Dict[str, Any]]) -> Dict[str, Any]:
+    keys = ("can_view", "can_insert", "can_edit", "can_delete")
+    rows = [{"resource": m["resource"], **{k: bool(m.get(k, False)) for k in keys}} for m in matrix]
+    return {"permissions": sorted(rows, key=lambda r: r["resource"])}
 
 roles_router = APIRouter()
 
@@ -342,7 +349,17 @@ def update_permission_item_endpoint(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access Denied: Only super_admin or authorized users can toggle system permissions."
         )
+    previous = {p["resource"]: bool(p["is_enabled"]) for p in get_system_permissions()}
     updated = update_system_permission(payload.resource, payload.is_enabled)
+    if payload.resource in previous:
+        record_revision(
+            title=f"Resource '{payload.resource}' {'enabled' if payload.is_enabled else 'disabled'}",
+            author=current_user.get("email", "admin"),
+            target_type=SYSTEM_PERMISSION,
+            target_id=payload.resource,
+            before_state={"is_enabled": previous[payload.resource]},
+            after_state={"is_enabled": bool(payload.is_enabled)},
+        )
     log_role_activity(
         role_name="System",
         action="TOGGLE_RESOURCE",
@@ -480,9 +497,19 @@ def update_permissions_for_role(
             detail="Role not found."
         )
 
+    before = _matrix_snapshot(get_role_permissions(role_id))
     updated_matrix = update_role_permissions_batch(
         role_id=role_id,
         permissions=[p.model_dump() for p in payload.permissions]
+    )
+    record_revision(
+        title=f"Permission matrix updated for role '{role['name']}'",
+        author=current_user.get("email", "admin"),
+        target_type=PERMISSION_MATRIX,
+        target_id=role_id,
+        before_state=before,
+        after_state=_matrix_snapshot(get_role_permissions(role_id)),
+        description=f"Changed resource permissions of role '{role['name']}'.",
     )
     log_role_activity(
         role_name=role["name"],

@@ -9,14 +9,20 @@ import difflib
 import json
 import sqlite3
 from typing import Optional, Dict, Any, List
+from core.config import get_settings
 from core.user_db import (
     _get_sqlite_db_path,
 )
+
+# Revision target types whose before_state can be re-applied by reverse_revision.
+PERMISSION_MATRIX = "PERMISSION_MATRIX"
+SYSTEM_PERMISSION = "SYSTEM_PERMISSION"
 from core.logs_db import log_role_activity
 
 
 def _init_revisions_db():
-    """Initializes system_revisions table and seeds initial revisions (RV-01, RV-02)."""
+    """Initializes system_revisions table. The wireframe sample revisions
+    (RV-01, RV-02) are seeded only in DEMO_MODE: they describe no live state."""
     db_path = _get_sqlite_db_path()
     with sqlite3.connect(db_path) as conn:
         conn.execute("""
@@ -41,7 +47,7 @@ def _init_revisions_db():
         cur = conn.cursor()
         cur.execute("SELECT COUNT(*) FROM system_revisions")
         count = cur.fetchone()[0]
-        if count == 0:
+        if count == 0 and get_settings().DEMO_MODE:
             _seed_default_revisions(conn)
 
 
@@ -194,6 +200,54 @@ def create_revision(
     return record
 
 
+def next_revision_id() -> str:
+    """Next sequential id: RV-01, RV-02, ... (ignores non-numeric ids)."""
+    _init_revisions_db()
+    with sqlite3.connect(_get_sqlite_db_path()) as conn:
+        ids = [r[0] for r in conn.execute("SELECT id FROM system_revisions")]
+    nums = [int(i[3:]) for i in ids if i.upper().startswith("RV-") and i[3:].isdigit()]
+    return f"RV-{(max(nums) + 1 if nums else 1):02d}"
+
+
+def record_revision(
+    title: str,
+    author: str,
+    target_type: str,
+    target_id: str,
+    before_state: Dict[str, Any],
+    after_state: Dict[str, Any],
+    description: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Records a revision for a real configuration change. No-op when nothing changed."""
+    if before_state == after_state:
+        return None
+    return create_revision(
+        rev_id=next_revision_id(),
+        title=title,
+        author=author,
+        target_type=target_type,
+        target_id=target_id,
+        before_state=before_state,
+        after_state=after_state,
+        description=description,
+    )
+
+
+def _apply_state(target_type: str, target_id: str, state: Dict[str, Any]) -> Optional[str]:
+    """Re-applies a recorded state. Returns an error message if it cannot."""
+    from core.rbac_db import get_role_by_id, update_role_permissions_batch, update_system_permission
+
+    if target_type == PERMISSION_MATRIX and isinstance(state.get("permissions"), list):
+        if not get_role_by_id(target_id):
+            return "The role this revision belongs to no longer exists."
+        update_role_permissions_batch(role_id=target_id, permissions=state["permissions"])
+        return None
+    if target_type == SYSTEM_PERMISSION and "is_enabled" in state:
+        update_system_permission(target_id, bool(state["is_enabled"]))
+        return None
+    return "This revision has no live configuration to restore (sample or unsupported record)."
+
+
 def get_all_revisions() -> List[Dict[str, Any]]:
     """Retrieves all revisions, newest first (RV-02, RV-01)."""
     _init_revisions_db()
@@ -302,6 +356,13 @@ def reverse_revision(rev_id: str, reversed_by: str) -> Dict[str, Any]:
     rev = get_revision_by_id(clean_id)
     if not rev:
         return {"success": False, "message": f"Revision {clean_id} not found."}
+    if rev.get("is_reversed"):
+        return {"success": False, "message": f"Revision {clean_id} has already been reversed."}
+
+    # Actually restore the configuration first; only then mark it reversed.
+    error = _apply_state(rev["target_type"], rev.get("target_id") or "", rev["before_state"])
+    if error:
+        return {"success": False, "message": error}
 
     now_iso = datetime.now(timezone.utc).isoformat()
     with sqlite3.connect(_get_sqlite_db_path()) as conn:

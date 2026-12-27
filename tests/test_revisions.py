@@ -49,18 +49,48 @@ def test_revision_diff_computation():
     assert "added" in types or "removed" in types or "unchanged" in types
 
 
-def test_reverse_revision():
-    """Verify executing rollback on a revision."""
+def test_reverse_revision_restores_system_permission():
+    """Reversing a revision re-applies its before_state, then marks it reversed."""
+    from core.rbac_db import get_system_permissions, update_system_permission
+
+    def enabled(resource):
+        return {p["resource"]: p["is_enabled"] for p in get_system_permissions()}[resource]
+
+    original = enabled("knowledge_base")
+    try:
+        update_system_permission("knowledge_base", not original)
+        create_revision(
+            rev_id="RV-98",
+            title="Rollback Candidate",
+            author="super_admin@legal.pk",
+            target_type="SYSTEM_PERMISSION",
+            target_id="knowledge_base",
+            before_state={"is_enabled": original},
+            after_state={"is_enabled": not original},
+        )
+        res = reverse_revision("RV-98", reversed_by="auditor@legal.pk")
+        assert res["success"] is True
+        assert res["revision"]["is_reversed"] is True
+        assert res["revision"]["reversed_by"] == "auditor@legal.pk"
+        assert enabled("knowledge_base") == original
+
+        again = reverse_revision("RV-98", reversed_by="auditor@legal.pk")
+        assert again["success"] is False
+    finally:
+        update_system_permission("knowledge_base", original)
+
+
+def test_reverse_refuses_revisions_without_live_state():
+    """Sample/unsupported revisions must not pretend to roll anything back."""
     create_revision(
-        rev_id="RV-98",
-        title="Rollback Candidate",
+        rev_id="RV-97",
+        title="Unsupported",
         author="super_admin@legal.pk",
         target_type="SYSTEM_SETTING",
         target_id="settings",
         before_state={"debug": True},
         after_state={"debug": False},
     )
-    res = reverse_revision("RV-98", reversed_by="auditor@legal.pk")
-    assert res["success"] is True
-    assert res["revision"]["is_reversed"] is True
-    assert res["revision"]["reversed_by"] == "auditor@legal.pk"
+    res = reverse_revision("RV-97", reversed_by="auditor@legal.pk")
+    assert res["success"] is False
+    assert get_revision_by_id("RV-97")["is_reversed"] is False

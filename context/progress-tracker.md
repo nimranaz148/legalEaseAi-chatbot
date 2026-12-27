@@ -6,10 +6,10 @@ Update this file after every completed task. Anyone reading it should immediatel
 
 ## Current Status
 
-**Phase:** Phase 12 — Critical Security Fixes (Completed)
-**Last completed:** Task 53 — Critical security fixes (2FA secret leak, audit-log/revision RBAC, login lockout, document ownership, embedding fallback).
+**Phase:** Phase 12 — Critical & High-Priority Security Fixes (Completed)
+**Last completed:** Task 54 — High-priority audit fixes (real revisions, trusted-proxy IPs, strict DB backend, upload limit, safe errors, hashed/revocable refresh tokens, demo alias).
 **In progress:** None.
-**Next:** High-priority audit items (revisions are mock-only, proxy-aware rate limiting, X-Forwarded-For trust, Supabase/SQLite split-brain, upload size limits, error-detail leaks, refresh-token revocation), then developer actions under "Needs a human" (secrets in `.env`, Supabase migration, DEMO_MODE decision), then user acceptance testing in browser.
+**Next:** Medium audit items (answer-text grounding, prompt injection from uploads, larger eval set in CI), deployment (Dockerfile/compose, pinned deps, Qdrant server mode, monitoring), then developer actions under "Needs a human".
 **Blockers:** None in code.
 
 ---
@@ -116,12 +116,16 @@ Update this file after every completed task. Anyone reading it should immediatel
 ## Phase 12 — Critical Security Fixes (Senior Audit 2026-12-27)
 
 - [x] 53 Critical fixes: (1) 2FA temp token no longer carries an enrolled user's TOTP secret, verify ignores token secrets once enrolled, TOTP window ±1; (2) audit logs + revisions require an admin role, reverse requires super_admin/role_management edit; (3) password + 2FA brute-force lockout (5 failures / 15 min, HTTP 429); (4) uploaded documents scoped to their owner in /ask, /laws, /chunks, /documents (admins manage all); (5) no silent hash-embedding fallback on Gemini 429. 20 regression tests in `tests/test_critical_security.py`.
+- [x] 54 High-priority fixes: (6) revisions recorded for real permission-matrix / resource-toggle changes and reverse re-applies the before-state (sample RV-01/RV-02 only in DEMO_MODE); (7/8) client IP from X-Forwarded-For only via TRUSTED_PROXIES (rate limit + audit logs); (9) DATABASE_BACKEND (auto/sqlite/supabase) — Supabase errors → 503, no SQLite fallback; (10) MAX_UPLOAD_MB (413); (11) client-safe errors, details logged server-side; (12) refresh tokens stored as SHA-256, revoked on logout; (13) `new_user` alias only in DEMO_MODE. 15 regression tests in `tests/test_high_priority_fixes.py`.
 
 ## Needs a human
 
 - Set `JWT_SECRET` (long random string) in `.env`, and add `JWT_SECRET=`, `CORS_ORIGINS=`, `DEMO_MODE=`, `PUBLIC_LLM_RATE_LIMIT_PER_MINUTE=` to `.env.example` (agent is denied access to env files).
 - Decide whether local demos need `DEMO_MODE=true` (seeded `new_user/new_user1234`, test_user skips 2FA). Existing `data/users.db` already contains `new_user`; delete that row if it should not exist.
 - Legacy uploaded documents in `data/user_documents.json` have no `owner_id`: after Task 53 only admins can see/delete them and nobody's /ask searches them. Re-upload them as the intended owner, or add `owner_id` to each record.
+- Add the new settings to `.env.example` (agent cannot edit env files): `DATABASE_BACKEND=auto`, `TRUSTED_PROXIES=127.0.0.1,::1`, `MAX_UPLOAD_MB=20`, `LOGIN_MAX_FAILED_ATTEMPTS=5`, `LOGIN_LOCKOUT_MINUTES=15`.
+- DATABASE_BACKEND decision: with SUPABASE_URL + SUPABASE_SECRET_KEY set, `auto` now uses Supabase only (errors → 503). If the Supabase tables are not migrated yet, set `DATABASE_BACKEND=sqlite` or run `data/migrations/*.sql` first.
+- Everyone must log in again once: refresh tokens are now stored hashed, so existing stored plaintext tokens no longer match.
 - Login lockout state is in-process memory: with more than one API worker/host it needs a shared store (e.g. Redis).
 - Remote Supabase production migration approval when deploying live to cloud environment (local SQLite fallback and local schema fully verified).
 

@@ -9,6 +9,8 @@ os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-not-for-production")
 os.environ["DEMO_MODE"] = "true"
 # Keep the public LLM rate limit out of the way of functional tests.
 os.environ["PUBLIC_LLM_RATE_LIMIT_PER_MINUTE"] = "0"
+# Tests are hermetic: never read or write a developer's Supabase project.
+os.environ["DATABASE_BACKEND"] = "sqlite"
 
 import pytest  # noqa: E402
 

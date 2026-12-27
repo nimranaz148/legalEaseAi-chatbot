@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     SUPABASE_SECRET_KEY: str = ""
     SUPABASE_PUBLISHABLE_KEY: str = ""
     DATABASE_URL: Optional[str] = None
+    # Source of truth for users, roles, permissions and audit logs:
+    # 'auto' = Supabase when SUPABASE_URL + SUPABASE_SECRET_KEY are set, else SQLite;
+    # 'sqlite' / 'supabase' force one. Supabase errors return HTTP 503 and never
+    # fall back to SQLite (which let the two stores diverge).
+    DATABASE_BACKEND: str = "auto"
     # Must be set in .env for any shared/deployed environment. If empty, an
     # ephemeral random secret is generated per process (tokens die on restart).
     JWT_SECRET: str = ""
@@ -41,6 +46,11 @@ class Settings(BaseSettings):
     # account inside the lockout window before further attempts get HTTP 429.
     LOGIN_MAX_FAILED_ATTEMPTS: int = 5
     LOGIN_LOCKOUT_MINUTES: int = 15
+    # Peers whose X-Forwarded-For header is trusted (comma-separated IPs).
+    # Default: the local Next.js server that proxies /api/backend/*.
+    TRUSTED_PROXIES: str = "127.0.0.1,::1"
+    # Largest accepted upload (PDF / image / text) in megabytes.
+    MAX_UPLOAD_MB: int = 20
 
     model_config = SettingsConfigDict(
         env_file=".env",

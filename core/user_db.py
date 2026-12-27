@@ -5,14 +5,20 @@ and includes local SQLite fallback (data/users.db) for offline resilience.
 Law-agnostic and clean modular architecture.
 """
 from datetime import datetime, timezone
+import hashlib
+import hmac
 import json
+import logging
 import sqlite3
 import urllib.parse
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Optional, Dict, Any
 import uuid
 from core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 def _get_sqlite_db_path() -> Path:
@@ -99,28 +105,44 @@ def _seed_default_test_user(conn: sqlite3.Connection):
         )
 
 
-_supabase_last_checked = 0.0
-_supabase_table_ok = True
+class DatabaseUnavailableError(RuntimeError):
+    """The configured primary database could not serve a request.
+
+    Raised instead of silently falling back to SQLite, which used to let the two
+    stores diverge (users/roles existing in one but not the other)."""
 
 
-def _is_supabase_live() -> bool:
-    global _supabase_table_ok, _supabase_last_checked
+def _supabase_configured() -> bool:
     settings = get_settings()
-    if not (
+    return bool(
         settings.SUPABASE_URL
         and settings.SUPABASE_SECRET_KEY
         and settings.SUPABASE_URL.startswith("http")
-    ):
+    )
+
+
+def _is_supabase_live() -> bool:
+    """True when Supabase is THE source of truth for users, roles and logs.
+
+    DATABASE_BACKEND: 'sqlite' -> local SQLite only; 'supabase' -> Supabase only
+    (must be configured); 'auto' (default) -> Supabase if configured, else SQLite.
+    The choice is static: a failing Supabase raises, it never switches to SQLite.
+    """
+    backend = (get_settings().DATABASE_BACKEND or "auto").strip().lower()
+    if backend == "sqlite":
         return False
-    import time
-    # If it recently failed with table not found, retry after 30 seconds
-    if not _supabase_table_ok and (time.time() - _supabase_last_checked < 30):
-        return False
-    return True
+    if backend == "supabase":
+        if not _supabase_configured():
+            raise DatabaseUnavailableError(
+                "DATABASE_BACKEND=supabase but SUPABASE_URL / SUPABASE_SECRET_KEY are not set."
+            )
+        return True
+    return _supabase_configured()
 
 
 def _supabase_request(path: str, method: str = "GET", body: Optional[Dict[str, Any]] = None) -> Optional[Any]:
-    global _supabase_table_ok, _supabase_last_checked
+    """Calls Supabase PostgREST. Returns None only when Supabase is not the active
+    backend; any failure while it IS active raises DatabaseUnavailableError."""
     settings = get_settings()
     if not _is_supabase_live():
         return None
@@ -135,29 +157,25 @@ def _supabase_request(path: str, method: str = "GET", body: Optional[Dict[str, A
 
     data_bytes = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
-
-    import time
+    table = path.split("?", 1)[0]
     try:
-        with urllib.request.urlopen(req, timeout=3) as response:
+        with urllib.request.urlopen(req, timeout=5) as response:
             res_body = response.read().decode("utf-8")
-            _supabase_table_ok = True
-            if res_body:
-                return json.loads(res_body)
-            return []
-    except urllib.error.HTTPError:
-        _supabase_last_checked = time.time()
-        _supabase_table_ok = False
-        return None
-    except Exception:
-        _supabase_last_checked = time.time()
-        _supabase_table_ok = False
-        return None
+            return json.loads(res_body) if res_body else []
+    except urllib.error.HTTPError as e:
+        logger.error("Supabase %s %s failed: HTTP %s", method, table, e.code)
+        raise DatabaseUnavailableError(f"Supabase {method} {table} failed with HTTP {e.code}.") from e
+    except Exception as e:
+        logger.error("Supabase %s %s failed: %s", method, table, e)
+        raise DatabaseUnavailableError(f"Supabase {method} {table} is unreachable.") from e
 
 
 def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
     """Retrieves a user by email from Supabase PostgreSQL, with SQLite fallback."""
     clean_email = email.strip().lower()
-    if clean_email == "new_user":
+    # Wireframe demo shortcut: 'new_user' logs in as the seeded demo account,
+    # only while DEMO_MODE is on.
+    if clean_email == "new_user" and get_settings().DEMO_MODE:
         clean_email = "new_user@legalease.pk"
     encoded = urllib.parse.quote(clean_email)
     
@@ -165,16 +183,15 @@ def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
     sb_res = _supabase_request(f"users?email=eq.{encoded}&select=*")
     if sb_res is not None and isinstance(sb_res, list) and len(sb_res) > 0:
         return sb_res[0]
+    if _is_supabase_live():
+        return None
 
     # 2. Local SQLite fallback
     _init_sqlite_db()
     with sqlite3.connect(_get_sqlite_db_path()) as conn:
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
-        cur.execute(
-            "SELECT * FROM users WHERE LOWER(email) = ? OR (LOWER(email) = 'new_user@legalease.pk' AND ? = 'new_user')",
-            (clean_email, clean_email)
-        )
+        cur.execute("SELECT * FROM users WHERE LOWER(email) = ?", (clean_email,))
         row = cur.fetchone()
         if row:
             return dict(row)
@@ -189,6 +206,8 @@ def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
     sb_res = _supabase_request(f"users?id=eq.{encoded}&select=*")
     if sb_res is not None and isinstance(sb_res, list) and len(sb_res) > 0:
         return sb_res[0]
+    if _is_supabase_live():
+        return None
 
     # 2. Local SQLite fallback
     _init_sqlite_db()
@@ -270,10 +289,10 @@ def get_all_users() -> list[Dict[str, Any]]:
     sb_res = _supabase_request(
         "users?select=id,email,full_name,role,bar_license_no,phone,organization,created_at,updated_at&order=created_at.desc"
     )
-    if sb_res is not None and isinstance(sb_res, list) and len(sb_res) > 0:
-        return sb_res
+    if _is_supabase_live():
+        return sb_res or []
 
-    # 2. Local SQLite fallback
+    # 2. Local SQLite
     _init_sqlite_db()
     with sqlite3.connect(_get_sqlite_db_path()) as conn:
         conn.row_factory = sqlite3.Row
@@ -316,9 +335,21 @@ def update_user_profile(
     return get_user_by_id(user_id)
 
 
+def hash_refresh_token(refresh_token: str) -> str:
+    """Refresh tokens are stored as SHA-256 digests, so a leaked users table
+    (or SQLite file) cannot be replayed as live sessions."""
+    return hashlib.sha256(refresh_token.encode("utf-8")).hexdigest()
+
+
+def refresh_token_matches(user: Dict[str, Any], refresh_token: str) -> bool:
+    stored = user.get("refresh_token") or ""
+    return bool(stored) and hmac.compare_digest(stored, hash_refresh_token(refresh_token))
+
+
 def save_refresh_token(user_id: str, refresh_token: Optional[str]) -> bool:
-    """Saves or revokes a refresh token for a user."""
+    """Saves (hashed) or revokes (None) the user's single active refresh token."""
     now_iso = datetime.now(timezone.utc).isoformat()
+    refresh_token = hash_refresh_token(refresh_token) if refresh_token else None
     patch_data = {
         "refresh_token": refresh_token,
         "updated_at": now_iso
@@ -425,6 +456,8 @@ def get_knowledge_base_by_id(kb_id: str, user_id: Optional[str] = None) -> Optio
     sb_res = _supabase_request(url)
     if sb_res is not None and isinstance(sb_res, list) and len(sb_res) > 0:
         return sb_res[0]
+    if _is_supabase_live():
+        return None
 
     # 2. SQLite fallback
     with sqlite3.connect(_get_sqlite_db_path()) as conn:
@@ -559,8 +592,8 @@ def get_login_logs(limit: int = 50, offset: int = 0) -> list[Dict[str, Any]]:
     """Retrieves list of login logs, newest first."""
     # 1. Supabase attempt
     sb_res = _supabase_request(f"login_logs?select=*&order=login_time.desc&limit={limit}&offset={offset}")
-    if sb_res is not None and isinstance(sb_res, list) and len(sb_res) > 0:
-        return sb_res
+    if _is_supabase_live():
+        return sb_res or []
 
     # 2. SQLite fallback
     _init_sqlite_db()

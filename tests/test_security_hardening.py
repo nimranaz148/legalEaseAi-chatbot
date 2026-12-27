@@ -18,7 +18,7 @@ client = TestClient(app)
 
 def test_test_user_requires_2fa_when_demo_mode_off(monkeypatch):
     monkeypatch.setattr(config.get_settings(), "DEMO_MODE", False)
-    res = client.post("/auth/login", json={"email": "new_user", "password": "new_user1234"})
+    res = client.post("/auth/login", json={"email": "new_user@legalease.pk", "password": "new_user1234"})
     assert res.status_code == 200
     data = res.json()
     assert "access_token" not in data

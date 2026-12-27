@@ -33,12 +33,14 @@ from core.user_db import (
     create_user,
     update_user_profile,
     save_refresh_token,
+    refresh_token_matches,
     set_user_2fa,
     log_login_attempt,
     get_login_logs,
 )
 from core.logs_db import log_user_detail_change
 from core import login_guard
+from api.http_utils import get_client_ip
 
 auth_router = APIRouter()
 
@@ -286,9 +288,9 @@ def register(request: RegisterRequest):
 def login(request: LoginRequest, req: Request):
     """Verifies credentials, logs attempt, and initiates mandatory 2FA challenge."""
     clean_email = request.email.strip().lower()
-    if clean_email == "new_user":
+    if clean_email == "new_user" and get_settings().DEMO_MODE:
         clean_email = "new_user@legalease.pk"
-    client_ip = (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "127.0.0.1")).split(",")[0]
+    client_ip = get_client_ip(req)
     user_agent = req.headers.get("user-agent", "Browser")
 
     pwd_key = f"pwd:{clean_email}"
@@ -431,7 +433,7 @@ def login(request: LoginRequest, req: Request):
 @auth_router.post("/2fa/verify", response_model=AuthResponse)
 def verify_two_factor(payload: TwoFactorVerifyRequest, req: Request):
     """Validates 6-digit TOTP code against temporary token, activates 2FA if new, and issues JWT tokens."""
-    client_ip = (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "127.0.0.1")).split(",")[0]
+    client_ip = get_client_ip(req)
     user_agent = req.headers.get("user-agent", "Browser")
 
     try:
@@ -587,8 +589,8 @@ def refresh_token_endpoint(request: RefreshRequest):
             detail="User not found.",
         )
 
-    # Check against stored refresh token
-    if user.get("refresh_token") != request.refresh_token:
+    # Check against the stored (hashed) refresh token
+    if not refresh_token_matches(user, request.refresh_token):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Refresh token has been revoked or invalidated.",
@@ -620,7 +622,7 @@ def get_me(current_user: Dict[str, Any] = Depends(get_current_user)):
 @auth_router.post("/logout")
 def logout_endpoint(req: Request, current_user: Dict[str, Any] = Depends(get_current_user)):
     """Logs user logout activity in the audit trail."""
-    client_ip = (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "127.0.0.1")).split(",")[0]
+    client_ip = get_client_ip(req)
     user_agent = req.headers.get("user-agent", "Browser")
     log_login_attempt(
         email=current_user.get("email", ""),
@@ -629,6 +631,8 @@ def logout_endpoint(req: Request, current_user: Dict[str, Any] = Depends(get_cur
         ip_address=client_ip,
         user_agent=user_agent,
     )
+    # Revoke the refresh token so a stolen copy cannot mint new sessions.
+    save_refresh_token(str(current_user["id"]), None)
     return {"status": "success", "message": "Successfully logged out"}
 
 

@@ -3,12 +3,14 @@ FastAPI Backend Application for Legal Assistant RAG.
 Exposes health, law catalog, search QA, and chunk inspection endpoints.
 100% Law-agnostic.
 """
+import logging
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from typing import Optional
 from fastapi import FastAPI, HTTPException, status, UploadFile, File, Form, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from core.config import get_settings, get_enabled_laws
 from core.schema import AskRequest, AskResponse, Chunk, DraftRequest, DraftResponse, SummarizeResponse
 from core.store import VectorStore
@@ -30,8 +32,11 @@ from api.roles import roles_router
 from api.logs import logs_router
 from api.revisions import revisions_router
 from core.rbac_db import check_user_permission
+from core.user_db import DatabaseUnavailableError
+from api.http_utils import error_response, get_client_ip, is_quota_error, read_upload_limited
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -41,7 +46,8 @@ async def lifespan(app: FastAPI):
         with VectorStore() as store:
             store.ensure_collection()
     except Exception:
-        pass
+        # Keep serving (statute-free endpoints still work) but never hide it.
+        logger.exception("Vector store unavailable at startup")
     yield
 
 
@@ -60,6 +66,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.exception_handler(DatabaseUnavailableError)
+async def database_unavailable_handler(request: Request, exc: DatabaseUnavailableError):
+    logger.error("Database unavailable: %s", exc)
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": "The database is temporarily unavailable. Please try again shortly."},
+    )
+
+
 app.include_router(auth_router, prefix="/auth", tags=["auth"])
 app.include_router(kb_router, prefix="/knowledge-bases", tags=["knowledge-bases"])
 app.include_router(roles_router, prefix="/roles", tags=["roles"])
@@ -75,7 +90,7 @@ def public_llm_rate_limit(request: Request) -> None:
     limit = get_settings().PUBLIC_LLM_RATE_LIMIT_PER_MINUTE
     if limit <= 0:
         return
-    key = request.client.host if request.client else "unknown"
+    key = get_client_ip(request)
     now = time.monotonic()
     window = _llm_request_log[key]
     while window and now - window[0] > 60:
@@ -126,12 +141,13 @@ def health_check():
                 "total_chunks": count,
                 "user_documents_count": len(user_docs)
             }
-    except Exception as e:
+    except Exception:
+        logger.exception("Health check: vector store unavailable")
         return {
             "status": "warning",
             "collection_exists": False,
             "total_chunks": 0,
-            "notice": str(e)
+            "notice": "Vector store unavailable."
         }
 
 
@@ -151,7 +167,7 @@ async def index_document_endpoint(
     require_knowledge_base_permission(current_user, "insert")
     if not file:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No file uploaded.")
-    content_bytes = await file.read()
+    content_bytes = await read_upload_limited(file)
     if len(content_bytes) == 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
 
@@ -167,7 +183,7 @@ async def index_document_endpoint(
             "document": record
         }
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to index document: {str(e)}")
+        raise error_response(e, "Failed to index document", logger)
 
 
 @app.delete("/documents/{doc_id}")
@@ -183,7 +199,7 @@ def delete_document_endpoint(doc_id: str, current_user: dict = Depends(get_curre
             "message": "Document and all associated chunks permanently deleted from database."
         }
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed to delete document: {str(e)}")
+        raise error_response(e, "Failed to delete document", logger)
 
 
 @app.get("/documents/{doc_id}/chunks")
@@ -200,10 +216,7 @@ def get_user_doc_chunks_endpoint(doc_id: str, current_user: dict = Depends(get_c
             "chunks": [c.model_dump() for c in chunks]
         }
     except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to fetch chunks: {str(e)}"
-        )
+        raise error_response(e, "Failed to fetch chunks", logger)
 
 
 @app.get("/laws")
@@ -287,16 +300,7 @@ def ask_question(request: AskRequest, current_user: Optional[dict] = Depends(get
 
         return response
     except Exception as e:
-        err_msg = str(e)
-        if "429" in err_msg or "quota" in err_msg:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Gemini API rate limit reached. Please wait a moment and retry."
-            )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An error occurred during query execution: {err_msg}"
-        )
+        raise error_response(e, "An error occurred during query execution", logger)
 
 
 @app.get("/chunks/{law_id}/{section}", response_model=Chunk)
@@ -356,7 +360,7 @@ async def summarize_document(
 
     if file:
         filename = file.filename or "uploaded_document"
-        content_bytes = await file.read()
+        content_bytes = await read_upload_limited(file)
         if len(content_bytes) == 0:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
 
@@ -368,7 +372,10 @@ async def summarize_document(
                 extracted_text = ocr_gemini_vision(content_bytes)
                 page_count = 1
             except Exception as e:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Gemini Vision OCR failed to read image: {str(e)}")
+                if is_quota_error(e):
+                    raise error_response(e, "OCR", logger)
+                logger.exception("Gemini Vision OCR failed")
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Could not read text from this image. Please upload a clearer image.")
         elif is_pdf:
             try:
                 import pymupdf as fitz
@@ -389,15 +396,17 @@ async def summarize_document(
                                 ocr_txt = ocr_gemini_vision(img_bytes, mime_type="image/jpeg")
                                 pages_text.append(ocr_txt)
                                 ocr_count += 1
-                            except Exception as ocr_err:
-                                pages_text.append(f"[OCR warning page {idx+1}: {str(ocr_err)}]")
+                            except Exception:
+                                logger.exception("OCR failed on page %d", idx + 1)
+                                pages_text.append(f"[OCR warning: page {idx+1} could not be read]")
                         else:
                             pages_text.append(f"[Page {idx+1}: Scanned page omitted to maintain response speed limit]")
                     else:
                         pages_text.append(txt)
                 extracted_text = "\n\n".join(pages_text).strip()
-            except Exception as e:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not parse PDF: {str(e)}")
+            except Exception:
+                logger.exception("PDF parsing failed")
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Could not parse this PDF. It may be corrupted or password-protected.")
         else:
             try:
                 extracted_text = content_bytes.decode("utf-8", errors="replace").strip()
@@ -435,10 +444,7 @@ async def summarize_document(
             disclaimer="Yeh sirf maloomati hai, qanooni mashwara nahi."
         )
     except Exception as e:
-        err_msg = str(e)
-        if "429" in err_msg or "quota" in err_msg:
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Gemini API rate limit reached. Please wait a moment and retry.")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Summary generation error: {err_msg}")
+        raise error_response(e, "Summary generation failed", logger)
 
 
 @app.post("/draft", response_model=DraftResponse, dependencies=[Depends(public_llm_rate_limit)])
@@ -468,8 +474,5 @@ def draft_document(request: DraftRequest):
             disclaimer="Yeh sirf maloomati hai, qanooni mashwara nahi."
         )
     except Exception as e:
-        err_msg = str(e)
-        if "429" in err_msg or "quota" in err_msg:
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Gemini API rate limit reached. Please wait a moment and retry.")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Drafting error: {err_msg}")
+        raise error_response(e, "Drafting failed", logger)
 
