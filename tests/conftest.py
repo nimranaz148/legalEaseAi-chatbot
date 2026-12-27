@@ -11,6 +11,8 @@ os.environ["DEMO_MODE"] = "true"
 os.environ["PUBLIC_LLM_RATE_LIMIT_PER_MINUTE"] = "0"
 # Tests are hermetic: never read or write a developer's Supabase project.
 os.environ["DATABASE_BACKEND"] = "sqlite"
+# ...and never depend on a Qdrant server from .env (local disk / localhost probe only).
+os.environ["QDRANT_URL"] = ""
 
 import pytest  # noqa: E402
 

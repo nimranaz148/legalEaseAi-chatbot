@@ -1,7 +1,33 @@
-{"q": "What is the punishment for murder under section 302?", "expected_sections": ["302"], "type": "in_scope"}
-{"q": "What is theft according to the penal code?", "expected_sections": ["378"], "type": "in_scope"}
-{"q": "What is the punishment for theft under section 379?", "expected_sections": ["379"], "type": "in_scope"}
-{"q": "What is cheating and dishonestly inducing delivery of property?", "expected_sections": ["420"], "type": "in_scope"}
-{"q": "How does the code apply to offences committed within Pakistan?", "expected_sections": ["2"], "type": "in_scope"}
-{"q": "What is an agreement in restraint of trade?", "expected_sections": [], "type": "out_of_scope"}
-{"q": "What is the sales tax rate in Pakistan?", "expected_sections": [], "type": "out_of_scope"}
+{"q": "What is the title of the Pakistan Penal Code and where does it take effect?", "expected_sections": ["1"], "type": "in_scope", "lang": "en"}
+{"q": "Does the penal code apply throughout Pakistan?", "expected_sections": ["1"], "type": "in_scope", "lang": "en"}
+{"q": "How does the code apply to offences committed within Pakistan?", "expected_sections": ["2"], "type": "in_scope", "lang": "en"}
+{"q": "Is every person liable to punishment under this Code for offences within Pakistan?", "expected_sections": ["2"], "type": "in_scope", "lang": "en"}
+{"q": "Pakistan ke andar jurm karne par kis qanoon ke tehat saza hogi?", "expected_sections": ["2"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "Can an offence committed beyond Pakistan be dealt with under the Code?", "expected_sections": ["3"], "type": "in_scope", "lang": "en"}
+{"q": "Bairun-e-mulk kiye gaye jurm par Pakistan mein muqadma chal sakta hai?", "expected_sections": ["3"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "What is murder?", "expected_sections": ["300"], "type": "in_scope", "lang": "en"}
+{"q": "When is culpable homicide murder?", "expected_sections": ["300"], "type": "in_scope", "lang": "en"}
+{"q": "Qatl ki tareef kya hai?", "expected_sections": ["300", "302"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "What is the punishment for murder under section 302?", "expected_sections": ["302"], "type": "in_scope", "lang": "en"}
+{"q": "What is the punishment for qatl-i-amd?", "expected_sections": ["302"], "type": "in_scope", "lang": "en"}
+{"q": "Is death as qisas a punishment for qatl-i-amd?", "expected_sections": ["302"], "type": "in_scope", "lang": "en"}
+{"q": "What is the maximum imprisonment for qatl-i-amd where qisas is not applicable?", "expected_sections": ["302"], "type": "in_scope", "lang": "en"}
+{"q": "Qatl-e-amd ki saza kya hai?", "expected_sections": ["302"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "قتل عمد کی سزا کیا ہے؟", "expected_sections": ["302"], "type": "in_scope", "lang": "ur"}
+{"q": "What is theft according to the penal code?", "expected_sections": ["378"], "type": "in_scope", "lang": "en"}
+{"q": "Can something attached to the earth be the subject of theft?", "expected_sections": ["378"], "type": "in_scope", "lang": "en"}
+{"q": "Chori kise kehte hain?", "expected_sections": ["378"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "چوری کی تعریف کیا ہے؟", "expected_sections": ["378"], "type": "in_scope", "lang": "ur"}
+{"q": "What is the punishment for theft under section 379?", "expected_sections": ["379"], "type": "in_scope", "lang": "en"}
+{"q": "How many years of imprisonment can be given for theft?", "expected_sections": ["379"], "type": "in_scope", "lang": "en"}
+{"q": "Chori ki saza kitni hai?", "expected_sections": ["379"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "What is cheating and dishonestly inducing delivery of property?", "expected_sections": ["420"], "type": "in_scope", "lang": "en"}
+{"q": "What is the punishment for cheating someone into delivering property?", "expected_sections": ["420"], "type": "in_scope", "lang": "en"}
+{"q": "Dhoka de kar kisi se maal hasil karne ki saza kya hai?", "expected_sections": ["420"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "Section 420 PPC", "expected_sections": ["420"], "type": "in_scope", "lang": "en"}
+{"q": "What is an agreement in restraint of trade?", "expected_sections": [], "type": "out_of_scope", "lang": "en"}
+{"q": "What is the sales tax rate in Pakistan?", "expected_sections": [], "type": "out_of_scope", "lang": "en"}
+{"q": "How do I get a driving licence in Lahore?", "expected_sections": [], "type": "out_of_scope", "lang": "en"}
+{"q": "What is the limitation period for filing a civil suit?", "expected_sections": [], "type": "out_of_scope", "lang": "en"}
+{"q": "Nikah nama register karwane ka tareeqa kya hai?", "expected_sections": [], "type": "out_of_scope", "lang": "roman_ur"}
+{"q": "کمپنی کیسے رجسٹر کروائیں؟", "expected_sections": [], "type": "out_of_scope", "lang": "ur"}

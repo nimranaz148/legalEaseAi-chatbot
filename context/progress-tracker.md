@@ -6,10 +6,10 @@ Update this file after every completed task. Anyone reading it should immediatel
 
 ## Current Status
 
-**Phase:** Phase 12 — Critical & High-Priority Security Fixes (Completed)
-**Last completed:** Task 54 — High-priority audit fixes (real revisions, trusted-proxy IPs, strict DB backend, upload limit, safe errors, hashed/revocable refresh tokens, demo alias).
+**Phase:** Phase 13 — RAG Quality & Deployment Readiness (Completed)
+**Last completed:** Task 58 — Deployment readiness (Docker/compose, pinned deps); Tasks 55–57 grounding, index repair, multilingual evals in CI.
 **In progress:** None.
-**Next:** Medium audit items (answer-text grounding, prompt injection from uploads, larger eval set in CI), deployment (Dockerfile/compose, pinned deps, Qdrant server mode, monitoring), then developer actions under "Needs a human".
+**Next:** Optional polish (httpOnly-cookie sessions, Playwright e2e, split admin/page.tsx, section-2 clause-level chunking), then hosting for the portfolio.
 **Blockers:** None in code.
 
 ---
@@ -118,6 +118,13 @@ Update this file after every completed task. Anyone reading it should immediatel
 - [x] 53 Critical fixes: (1) 2FA temp token no longer carries an enrolled user's TOTP secret, verify ignores token secrets once enrolled, TOTP window ±1; (2) audit logs + revisions require an admin role, reverse requires super_admin/role_management edit; (3) password + 2FA brute-force lockout (5 failures / 15 min, HTTP 429); (4) uploaded documents scoped to their owner in /ask, /laws, /chunks, /documents (admins manage all); (5) no silent hash-embedding fallback on Gemini 429. 20 regression tests in `tests/test_critical_security.py`.
 - [x] 54 High-priority fixes: (6) revisions recorded for real permission-matrix / resource-toggle changes and reverse re-applies the before-state (sample RV-01/RV-02 only in DEMO_MODE); (7/8) client IP from X-Forwarded-For only via TRUSTED_PROXIES (rate limit + audit logs); (9) DATABASE_BACKEND (auto/sqlite/supabase) — Supabase errors → 503, no SQLite fallback; (10) MAX_UPLOAD_MB (413); (11) client-safe errors, details logged server-side; (12) refresh tokens stored as SHA-256, revoked on logout; (13) `new_user` alias only in DEMO_MODE. 15 regression tests in `tests/test_high_priority_fixes.py`.
 
+## Phase 13 — RAG Quality & Deployment Readiness (2026-12-27)
+
+- [x] 55 Answer-text grounding (`core/validate.ground_answer_text`) + prompt-injection fencing (`core/prompt_safety.py`) for context blocks, question and uploaded documents.
+- [x] 56 Index repair: Contract Act sections 2–74 were indexed with hash-fallback vectors and 46 stale mislabelled chunks (wrong section numbers in citations). Rebuilt both statutes; `ingest.py` embedding cache now hash-validated per chunk, stale points removed on re-index, `upsert_chunks` refuses misaligned vectors, indexing refuses to run without a Gemini key.
+- [x] 57 Evals: 106 multilingual questions (was 25); offline CI benchmark `tests/test_retrieval_eval.py` (Hit@5 / Hit@1 / MRR floors) on fixtures from `scripts/build_eval_fixtures.py`. Fixed short Roman Urdu queries never being translated (PPC Hit@1 88.9% → 96.3%).
+- [x] 58 Deployment readiness: Dockerfile (API), web/Dockerfile (Next standalone), docker-compose.yml (qdrant + api + web + `ingest` setup profile), `ingest.py run-all`, pinned requirements.txt + requirements-dev.txt, CI docker workflow, /health 503, explicit QDRANT_URL never falls back to local disk, CIDR TRUSTED_PROXIES.
+
 ## Needs a human
 
 - Set `JWT_SECRET` (long random string) in `.env`, and add `JWT_SECRET=`, `CORS_ORIGINS=`, `DEMO_MODE=`, `PUBLIC_LLM_RATE_LIMIT_PER_MINUTE=` to `.env.example` (agent is denied access to env files).
@@ -126,6 +133,8 @@ Update this file after every completed task. Anyone reading it should immediatel
 - Add the new settings to `.env.example` (agent cannot edit env files): `DATABASE_BACKEND=auto`, `TRUSTED_PROXIES=127.0.0.1,::1`, `MAX_UPLOAD_MB=20`, `LOGIN_MAX_FAILED_ATTEMPTS=5`, `LOGIN_LOCKOUT_MINUTES=15`.
 - DATABASE_BACKEND decision: with SUPABASE_URL + SUPABASE_SECRET_KEY set, `auto` now uses Supabase only (errors → 503). If the Supabase tables are not migrated yet, set `DATABASE_BACKEND=sqlite` or run `data/migrations/*.sql` first.
 - Everyone must log in again once: refresh tokens are now stored hashed, so existing stored plaintext tokens no longer match.
+- `.env` has QDRANT_URL set but Docker was not running, so the app had been silently using local-disk Qdrant (`qdrant_data/`). It now fails loudly instead. Either start Docker Desktop and run `python ingest.py run-all` (embedding cache is valid, so no Gemini calls) to repair the server copy, or remove QDRANT_URL from `.env` to keep using local disk.
+- The Docker images were not built locally (Docker daemon not running); `.github/workflows/docker.yml` builds them in CI. Confirm the Qdrant image tag (`QDRANT_IMAGE`, default `qdrant/qdrant:v1.20.0`) exists when you first run compose.
 - Login lockout state is in-process memory: with more than one API worker/host it needs a shared store (e.g. Redis).
 - Remote Supabase production migration approval when deploying live to cloud environment (local SQLite fallback and local schema fully verified).
 

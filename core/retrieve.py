@@ -23,6 +23,24 @@ REWRITE_PROMPT = (
 )
 
 
+# Common Roman Urdu function words (language markers, not legal terms). A short
+# ASCII query containing one of them is Roman Urdu and still needs translating.
+ROMAN_URDU_MARKERS = frozenset({
+    "kya", "kiya", "hai", "hain", "ho", "hota", "hoti", "hote", "hua", "hui", "ka", "ki", "ke",
+    "ko", "se", "mein", "main", "par", "aur", "ya", "kaise", "kese", "kab", "kaun", "kon", "kis",
+    "kise", "kisi", "kyun", "kyon", "nahi", "nahin", "tareef", "saza", "wala", "wali", "agar",
+    "jab", "tak", "kitni", "kitna", "milta", "milti", "sakta", "sakti", "kehte", "batayen",
+})
+
+
+def _needs_rewrite(q: str) -> bool:
+    """False only for short queries that are plain English (saves an LLM call)."""
+    if not all(ord(c) < 128 for c in q) or len(q.split()) > 6:
+        return True
+    words = {w.strip("?.,!:;()\"'").lower() for w in q.split()}
+    return bool(words & ROMAN_URDU_MARKERS)
+
+
 def rewrite_query(question: str) -> str:
     """Translates or normalizes vernacular queries into standard English statutory terms."""
     q = question.strip()
@@ -30,8 +48,8 @@ def rewrite_query(question: str) -> str:
     if not settings.GEMINI_API_KEY:
         return q
 
-    # If already pure English and brief, skip LLM call
-    if all(ord(c) < 128 for c in q) and len(q.split()) <= 6:
+    # Short plain-English queries skip the LLM; Roman Urdu never does.
+    if not _needs_rewrite(q):
         return q
 
     try:

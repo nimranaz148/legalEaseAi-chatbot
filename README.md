@@ -29,8 +29,8 @@ Built strictly adhering to **Honey's Spec Harness** standard, enforcing zero law
 git clone <repo-url>
 cd rag-project
 
-# Install dependencies
-py -m pip install -r requirements.txt
+# Install dependencies (runtime + test/dev tools, exact pinned versions)
+py -m pip install -r requirements-dev.txt
 ```
 
 ### 2. Environment Configuration
@@ -113,6 +113,24 @@ Features included:
 
 ---
 
+### 4. Run Everything with Docker (Qdrant + API + Web)
+
+Requires Docker Desktop / Docker Engine with Compose v2.24+ and a `.env` containing at least
+`GEMINI_API_KEY` and a long random `JWT_SECRET`.
+
+```bash
+docker compose up -d --build                     # Qdrant, API (127.0.0.1:8000), web (:3000)
+docker compose --profile setup run --rm ingest   # first run only: index every enabled statute
+# open http://localhost:3000
+```
+
+- Qdrant is not exposed outside the compose network; the API is bound to localhost; the web app is the public entry point.
+- Data persists in the `qdrant_storage` and `app_data` volumes (`docker compose down -v` deletes them).
+- The API runs one worker because login lockout and rate limits are in-process; scale out only after moving them to Redis.
+- For a public deployment set `PUBLIC_WEB_ORIGIN=https://your-domain` (CORS) and put HTTPS in front of port 3000 (e.g. Caddy).
+
+---
+
 ## 🧪 Testing & Verification
 
 Run the complete automated test suite:
@@ -132,12 +150,18 @@ bash scripts/harness-check.sh
 
 ## 📋 Evaluation Benchmarks
 
-The benchmark suite (`evals/contract_act.jsonl` and `evals/ppc.jsonl`) evaluates retrieval accuracy (Hit@5) and out-of-scope refusal rates:
+`evals/contract_act.jsonl` and `evals/ppc.jsonl` hold 106 questions in English, Roman Urdu and Urdu script
+(92 in-scope, 14 out-of-scope) over the indexed statute excerpts. `tests/test_retrieval_eval.py` replays them
+offline in CI against real Gemini embeddings snapshotted in `evals/fixtures/` (rebuild with
+`python scripts/build_eval_fixtures.py` after changing questions, chunking or the embedding model).
 
-| Statute Code | In-Scope Queries | Hit@5 (Target >= 85%) | Out-of-Scope Queries | Refusal Rate | Verdict |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Contract Act 1872** | 15 | **93.3%** (14/15) | 3 | **100.0%** (3/3) | **PASSED** |
-| **Pakistan Penal Code 1860** | 5 | **100.0%** (5/5) | 2 | **100.0%** (2/2) | **PASSED** |
+| Statute | In-scope | Hit@5 | Hit@1 | MRR |
+| :--- | :---: | :---: | :---: | :---: |
+| **Contract Act 1872** (15 sections indexed) | 65 | 100% | 90.8% | 0.949 |
+| **Pakistan Penal Code 1860** (8 sections indexed) | 27 | 100% | 96.3% | 0.981 |
+
+The corpus is an excerpt (15 + 8 sections), so Hit@5 is an easy bar; CI also enforces Hit@1 and MRR floors.
+Refusal accuracy on out-of-scope questions needs the live LLM: `python ingest.py eval --law <law_id>`.
 
 ---
 

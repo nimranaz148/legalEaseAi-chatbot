@@ -29,20 +29,26 @@ class VectorStore:
         self.dim = settings.EMBED_DIM
         self.client = None
 
-        # 1. If explicit QDRANT_URL is set (e.g. in .env) or localhost:6333, test if genuinely reachable
+        # 1. An explicit QDRANT_URL is the source of truth: if it is down we fail
+        #    loudly instead of silently serving (or indexing into) a different,
+        #    local copy. Without QDRANT_URL, a dev server on localhost:6333 is
+        #    used when reachable, else local disk mode.
+        explicit = bool(settings.QDRANT_URL)
         target_url = settings.QDRANT_URL or "http://localhost:6333"
         try:
             candidate = QdrantClient(
                 url=target_url,
                 api_key=settings.QDRANT_API_KEY or None,
-                timeout=1.5
+                timeout=5 if explicit else 1.5
             )
             # Active ping to verify port is actually listening and healthy
             candidate.get_collections()
             self.client = candidate
             return
         except Exception as e:
-            logger.info("Qdrant server at %s not responding (%s). Falling back seamlessly to local disk mode.", target_url, e)
+            if explicit:
+                raise RuntimeError(f"Qdrant server at QDRANT_URL is unreachable: {e}") from e
+            logger.info("No Qdrant server at %s (%s); using local disk mode.", target_url, e)
 
         # 2. Fallback to local disk mode (qdrant_data/)
         Path(self.path).mkdir(parents=True, exist_ok=True)
@@ -117,6 +123,9 @@ class VectorStore:
         """Upserts chunks with deterministic UUID5 IDs and vector payloads."""
         if not chunks:
             return
+        if len(chunks) != len(embeddings):
+            # zip() would silently pair vectors with the wrong chunks.
+            raise ValueError(f"{len(chunks)} chunks but {len(embeddings)} embeddings; refusing to upsert misaligned vectors.")
 
         target_col = collection_name or self.collection_name
         self.ensure_collection(target_col)
@@ -260,6 +269,35 @@ class VectorStore:
         except Exception as e:
             logger.warning("Error fetching chunks for law_id %s: %s", law_id, e)
             return []
+
+    def delete_stale_points(self, law_id: str, keep_chunk_ids: set[str]) -> int:
+        """Deletes this law's points whose chunk id is not in keep_chunk_ids
+        (chunks that no longer exist after re-chunking). Returns how many."""
+        self.ensure_collection()
+        keep = {get_point_uuid(cid) for cid in keep_chunk_ids}
+        law_filter = models.Filter(
+            must=[models.FieldCondition(key="law_id", match=models.MatchValue(value=law_id))]
+        )
+        stale: list = []
+        offset = None
+        while True:
+            points, offset = self.client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=law_filter,
+                limit=256,
+                offset=offset,
+                with_payload=False,
+                with_vectors=False,
+            )
+            stale.extend(p.id for p in points if str(p.id) not in keep)
+            if offset is None:
+                break
+        if stale:
+            self.client.delete(
+                collection_name=self.collection_name,
+                points_selector=models.PointIdsList(points=stale),
+            )
+        return len(stale)
 
     def delete_by_law(self, law_id: str) -> int:
         """Deletes all points associated with a specific law_id."""

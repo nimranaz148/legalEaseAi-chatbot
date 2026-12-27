@@ -4,6 +4,7 @@ Legal Assistant RAG — Ingestion and Corpus Management CLI.
 Law-agnostic entry point for extracting, cleaning, chunking, and indexing statutory PDFs.
 """
 import argparse
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -144,6 +145,51 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _embed_text(c) -> str:
+    return f"{c.law_name} Section {c.section}: {c.title}\n{c.text}"
+
+
+def load_or_embed(law_id: str, chunks: list, force: bool = False) -> np.ndarray:
+    """Embeddings for `chunks`, reusing the disk cache row-by-row.
+
+    The cache is keyed by a SHA-256 of each chunk's embedding text
+    ({law_id}.embeddings.meta.json), so a re-chunked law only re-embeds the
+    chunks that changed and a stale cache can never be paired with the wrong
+    chunks. A legacy cache without the hash manifest is ignored.
+    """
+    cache_dir = Path("data/chunks")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    vec_path = cache_dir / f"{law_id}.embeddings.npy"
+    meta_path = cache_dir / f"{law_id}.embeddings.meta.json"
+
+    texts = [_embed_text(c) for c in chunks]
+    hashes = [hashlib.sha256(t.encode("utf-8")).hexdigest() for t in texts]
+
+    cached: dict[str, np.ndarray] = {}
+    if not force and vec_path.is_file() and meta_path.is_file():
+        old_vecs = np.load(str(vec_path))
+        old_hashes = json.loads(meta_path.read_text(encoding="utf-8"))
+        if len(old_vecs) == len(old_hashes):
+            cached = {h: old_vecs[i] for i, h in enumerate(old_hashes)}
+
+    missing = [i for i, h in enumerate(hashes) if h not in cached]
+    print(f"Embeddings: {len(chunks) - len(missing)} cached, {len(missing)} to generate.")
+    if missing:
+        import os
+        if not (get_settings().GEMINI_API_KEY or os.environ.get("GEMINI_API_KEY")):
+            # embed_texts would return offline hash vectors, which must never
+            # reach the real index (different vector space from Gemini).
+            raise SystemExit("GEMINI_API_KEY is required to index chunks; refusing to write placeholder vectors.")
+        fresh = embed_texts([texts[i] for i in missing], task_type="RETRIEVAL_DOCUMENT")
+        for i, vec in zip(missing, fresh):
+            cached[hashes[i]] = vec
+
+    embeddings = np.stack([cached[h] for h in hashes]).astype(np.float32)
+    np.save(str(vec_path), embeddings)
+    meta_path.write_text(json.dumps(hashes), encoding="utf-8")
+    return embeddings
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     """Execute full ingestion pipeline for a law."""
     law_id = args.law
@@ -192,23 +238,30 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     # 4. Index
     if "index" in stages:
-        embed_cache_path = Path("data/chunks") / f"{law_id}.embeddings.npy"
-        if embed_cache_path.is_file() and not force:
-            print(f"Loading cached embeddings from {embed_cache_path}...")
-            embeddings = np.load(str(embed_cache_path))
-        else:
-            print(f"Generating embeddings for {len(chunks)} chunks...")
-            chunk_texts = [f"{c.law_name} Section {c.section}: {c.title}\n{c.text}" for c in chunks]
-            embeddings = embed_texts(chunk_texts, task_type="RETRIEVAL_DOCUMENT")
-            np.save(str(embed_cache_path), embeddings)
-            print(f"Cached embeddings to {embed_cache_path}")
+        embeddings = load_or_embed(law_id, chunks, force=force)
 
         print("Upserting vectors and payloads into Qdrant...")
         with VectorStore() as store:
             store.upsert_chunks(chunks, embeddings)
+            removed = store.delete_stale_points(law_id, {c.id for c in chunks})
+        if removed:
+            print(f"Removed {removed} stale chunk(s) that no longer exist after re-chunking.")
 
     print(f"\nPipeline successfully completed for law '{law_id}'.\n")
     return 0
+
+
+def cmd_run_all(args: argparse.Namespace) -> int:
+    """Runs the full pipeline for every enabled law in laws.yaml."""
+    from core.config import get_enabled_laws
+
+    failures = 0
+    for law_id in get_enabled_laws():
+        print(f"=== Ingesting {law_id} ===")
+        run_args = argparse.Namespace(law=law_id, stages=None, force=bool(args.force), pages=None)
+        if cmd_run(run_args) != 0:
+            failures += 1
+    return 1 if failures else 0
 
 
 def cmd_delete(args: argparse.Namespace) -> int:
@@ -309,6 +362,11 @@ def main() -> int:
     p_run.add_argument("--force", action="store_true", help="Ignore disk cache and recompute")
     p_run.add_argument("--pages", help="Override page range (e.g. 1-30)")
     p_run.set_defaults(func=cmd_run)
+
+    # run-all
+    p_run_all = subparsers.add_parser("run-all", help="Run the full pipeline for every enabled law")
+    p_run_all.add_argument("--force", action="store_true", help="Ignore disk cache and recompute")
+    p_run_all.set_defaults(func=cmd_run_all)
 
     # inspect
     p_inspect = subparsers.add_parser("inspect", help="Dry run inspection of chunking and detection")

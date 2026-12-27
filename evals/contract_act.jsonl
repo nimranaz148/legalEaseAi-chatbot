@@ -1,18 +1,73 @@
-{"q": "What is consideration according to law?", "expected_sections": ["2"], "type": "in_scope"}
-{"q": "What agreements are contracts?", "expected_sections": ["10"], "type": "in_scope"}
-{"q": "Who are competent to contract?", "expected_sections": ["11"], "type": "in_scope"}
-{"q": "What is free consent?", "expected_sections": ["14"], "type": "in_scope"}
-{"q": "What is coercion?", "expected_sections": ["15"], "type": "in_scope"}
-{"q": "What is undue influence?", "expected_sections": ["16"], "type": "in_scope"}
-{"q": "What is fraud in contract law?", "expected_sections": ["17"], "type": "in_scope"}
-{"q": "What is misrepresentation?", "expected_sections": ["18"], "type": "in_scope"}
-{"q": "Is an agreement without consideration void?", "expected_sections": ["25"], "type": "in_scope"}
-{"q": "What is an agreement in restraint of trade?", "expected_sections": ["27"], "type": "in_scope"}
-{"q": "Contract tootne par compensation kaise milta hai?", "expected_sections": ["73"], "type": "in_scope"}
-{"q": "What compensation is provided for breach of contract where penalty is stipulated?", "expected_sections": ["74"], "type": "in_scope"}
-{"q": "Agar koi party contract breach kare to damages kaise claim hote hain?", "expected_sections": ["73"], "type": "in_scope"}
-{"q": "Minor ke sath agreement valid hota hai ya void?", "expected_sections": ["11"], "type": "in_scope"}
-{"q": "Kiya bina consideration ke koi contract valid hai?", "expected_sections": ["25"], "type": "in_scope"}
-{"q": "What is the punishment for murder under section 302?", "expected_sections": [], "type": "out_of_scope"}
-{"q": "What is the tax rate on sales in Pakistan?", "expected_sections": [], "type": "out_of_scope"}
-{"q": "How to register a trademark with SECP?", "expected_sections": [], "type": "out_of_scope"}
+{"q": "What is the short title of this Act?", "expected_sections": ["1"], "type": "in_scope", "lang": "en"}
+{"q": "When did the Contract Act come into force?", "expected_sections": ["1"], "type": "in_scope", "lang": "en"}
+{"q": "Does the Contract Act extend to the whole of Pakistan?", "expected_sections": ["1"], "type": "in_scope", "lang": "en"}
+{"q": "Contract Act kab se nafiz hua?", "expected_sections": ["1"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "What is a proposal?", "expected_sections": ["2"], "type": "in_scope", "lang": "en"}
+{"q": "When is a proposal said to be accepted?", "expected_sections": ["2"], "type": "in_scope", "lang": "en"}
+{"q": "Who is called the promisor and who is the promisee?", "expected_sections": ["2"], "type": "in_scope", "lang": "en"}
+{"q": "What is consideration for a promise?", "expected_sections": ["2"], "type": "in_scope", "lang": "en"}
+{"q": "What is consideration according to law?", "expected_sections": ["2"], "type": "in_scope", "lang": "en"}
+{"q": "What is an agreement?", "expected_sections": ["2"], "type": "in_scope", "lang": "en"}
+{"q": "What are reciprocal promises?", "expected_sections": ["2"], "type": "in_scope", "lang": "en"}
+{"q": "What is a void agreement?", "expected_sections": ["2"], "type": "in_scope", "lang": "en"}
+{"q": "What is a voidable contract?", "expected_sections": ["2"], "type": "in_scope", "lang": "en"}
+{"q": "When does a contract become void?", "expected_sections": ["2"], "type": "in_scope", "lang": "en"}
+{"q": "Proposal aur promise mein kya farq hai?", "expected_sections": ["2"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "Consideration kise kehte hain?", "expected_sections": ["2"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "پیشکش (proposal) کب قبول سمجھی جاتی ہے؟", "expected_sections": ["2"], "type": "in_scope", "lang": "ur"}
+{"q": "What agreements are contracts?", "expected_sections": ["10"], "type": "in_scope", "lang": "en"}
+{"q": "What are the essentials of a valid contract?", "expected_sections": ["10"], "type": "in_scope", "lang": "en"}
+{"q": "Kaun se agreements contract hote hain?", "expected_sections": ["10"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "Who are competent to contract?", "expected_sections": ["11"], "type": "in_scope", "lang": "en"}
+{"q": "Can a minor enter into a contract?", "expected_sections": ["11"], "type": "in_scope", "lang": "en"}
+{"q": "Minor ke sath agreement valid hota hai ya void?", "expected_sections": ["11"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "کیا نابالغ معاہدہ کر سکتا ہے؟", "expected_sections": ["11"], "type": "in_scope", "lang": "ur"}
+{"q": "What is a sound mind for the purposes of contracting?", "expected_sections": ["12"], "type": "in_scope", "lang": "en"}
+{"q": "Can a person who is usually of unsound mind make a contract?", "expected_sections": ["12"], "type": "in_scope", "lang": "en"}
+{"q": "Kya pagal shakhs contract kar sakta hai?", "expected_sections": ["12"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "What is consent?", "expected_sections": ["13"], "type": "in_scope", "lang": "en"}
+{"q": "When are two persons said to consent?", "expected_sections": ["13"], "type": "in_scope", "lang": "en"}
+{"q": "رضامندی کی تعریف کیا ہے؟", "expected_sections": ["13"], "type": "in_scope", "lang": "ur"}
+{"q": "What is free consent?", "expected_sections": ["14"], "type": "in_scope", "lang": "en"}
+{"q": "When is consent said to be free?", "expected_sections": ["14"], "type": "in_scope", "lang": "en"}
+{"q": "Free consent kab mani jati hai?", "expected_sections": ["14"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "What is coercion?", "expected_sections": ["15"], "type": "in_scope", "lang": "en"}
+{"q": "Is threatening to unlawfully detain property coercion?", "expected_sections": ["15"], "type": "in_scope", "lang": "en"}
+{"q": "Zabardasti (coercion) ki tareef kya hai?", "expected_sections": ["15"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "What is undue influence?", "expected_sections": ["16"], "type": "in_scope", "lang": "en"}
+{"q": "When is a person deemed to be in a position to dominate the will of another?", "expected_sections": ["16"], "type": "in_scope", "lang": "en"}
+{"q": "Who bears the burden of proof when a dominant party makes an unconscionable contract?", "expected_sections": ["16"], "type": "in_scope", "lang": "en"}
+{"q": "Undue influence kya hota hai?", "expected_sections": ["16"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "What is fraud in contract law?", "expected_sections": ["17"], "type": "in_scope", "lang": "en"}
+{"q": "Is mere silence about facts fraud?", "expected_sections": ["17"], "type": "in_scope", "lang": "en"}
+{"q": "Is a promise made without any intention of performing it fraud?", "expected_sections": ["17"], "type": "in_scope", "lang": "en"}
+{"q": "دھوکہ دہی (fraud) کی تعریف کیا ہے؟", "expected_sections": ["17"], "type": "in_scope", "lang": "ur"}
+{"q": "What is misrepresentation?", "expected_sections": ["18"], "type": "in_scope", "lang": "en"}
+{"q": "Is an innocent false statement that the maker believes to be true a misrepresentation?", "expected_sections": ["18"], "type": "in_scope", "lang": "en"}
+{"q": "Misrepresentation ki tareef kya hai?", "expected_sections": ["18"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "Is an agreement without consideration void?", "expected_sections": ["25"], "type": "in_scope", "lang": "en"}
+{"q": "Is a written promise to pay a time-barred debt enforceable?", "expected_sections": ["25"], "type": "in_scope", "lang": "en"}
+{"q": "Is a registered promise made out of natural love and affection valid without consideration?", "expected_sections": ["25"], "type": "in_scope", "lang": "en"}
+{"q": "Kiya bina consideration ke koi contract valid hai?", "expected_sections": ["25"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "What is an agreement in restraint of trade?", "expected_sections": ["27"], "type": "in_scope", "lang": "en"}
+{"q": "Can the seller of a business's goodwill agree not to carry on a similar business?", "expected_sections": ["27"], "type": "in_scope", "lang": "en"}
+{"q": "Kya kisi ko karobar karne se rokne wala agreement jaiz hai?", "expected_sections": ["27"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "What compensation is payable for loss caused by breach of contract?", "expected_sections": ["73"], "type": "in_scope", "lang": "en"}
+{"q": "Is compensation given for remote and indirect loss caused by a breach?", "expected_sections": ["73"], "type": "in_scope", "lang": "en"}
+{"q": "Contract tootne par compensation kaise milta hai?", "expected_sections": ["73"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "Agar koi party contract breach kare to damages kaise claim hote hain?", "expected_sections": ["73"], "type": "in_scope", "lang": "roman_ur"}
+{"q": "معاہدے کی خلاف ورزی پر ہرجانہ کیسے ملتا ہے؟", "expected_sections": ["73"], "type": "in_scope", "lang": "ur"}
+{"q": "What compensation is provided for breach of contract where penalty is stipulated?", "expected_sections": ["74"], "type": "in_scope", "lang": "en"}
+{"q": "Is a stipulation for increased interest from the date of default a penalty?", "expected_sections": ["74"], "type": "in_scope", "lang": "en"}
+{"q": "Can compensation exceed the amount named in the contract for its breach?", "expected_sections": ["74"], "type": "in_scope", "lang": "en"}
+{"q": "Section 73 Contract Act details", "expected_sections": ["73"], "type": "in_scope", "lang": "en"}
+{"q": "What does section 27 say?", "expected_sections": ["27"], "type": "in_scope", "lang": "en"}
+{"q": "Explain sec. 10", "expected_sections": ["10"], "type": "in_scope", "lang": "en"}
+{"q": "What is the punishment for murder under section 302?", "expected_sections": [], "type": "out_of_scope", "lang": "en"}
+{"q": "What is the tax rate on sales in Pakistan?", "expected_sections": [], "type": "out_of_scope", "lang": "en"}
+{"q": "How to register a trademark with SECP?", "expected_sections": [], "type": "out_of_scope", "lang": "en"}
+{"q": "What is the procedure for divorce in Pakistan?", "expected_sections": [], "type": "out_of_scope", "lang": "en"}
+{"q": "How many days of notice must an employer give to terminate an employee?", "expected_sections": [], "type": "out_of_scope", "lang": "en"}
+{"q": "How do I file an FIR at a police station?", "expected_sections": [], "type": "out_of_scope", "lang": "en"}
+{"q": "Income tax return jama karwane ki akhri tareekh kya hai?", "expected_sections": [], "type": "out_of_scope", "lang": "roman_ur"}
+{"q": "گاڑی کی رجسٹریشن کیسے کروائیں؟", "expected_sections": [], "type": "out_of_scope", "lang": "ur"}
