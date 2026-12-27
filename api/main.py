@@ -143,13 +143,17 @@ def health_check():
                 "user_documents_count": len(user_docs)
             }
     except Exception:
+        # 503 so container orchestrators / uptime checks see the outage.
         logger.exception("Health check: vector store unavailable")
-        return {
-            "status": "warning",
-            "collection_exists": False,
-            "total_chunks": 0,
-            "notice": "Vector store unavailable."
-        }
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "unavailable",
+                "collection_exists": False,
+                "total_chunks": 0,
+                "notice": "Vector store unavailable.",
+            },
+        )
 
 
 @app.get("/documents")

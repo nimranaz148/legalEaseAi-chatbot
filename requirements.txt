@@ -1,22 +1,19 @@
-pymupdf>=1.24.0
-google-genai>=0.1.0
-qdrant-client>=1.9.0
-fastapi>=0.110.0
-uvicorn>=0.28.0
-streamlit>=1.32.0
-pyyaml>=6.0.1
-python-dotenv>=1.0.1
-numpy>=1.26.0
-requests>=2.31.0
-pydantic>=2.6.0
-pydantic-settings>=2.2.0
-pytest>=8.0.0
-pytest-asyncio>=0.23.0
-pillow>=10.2.0
-bcrypt>=4.1.0
-PyJWT>=2.8.0
-python-multipart>=0.0.9
-email-validator>=2.1.0
-psycopg2-binary>=2.9.9
-httpx>=0.27.0
-ruff>=0.6.0
+# Runtime dependencies for the API (api/, core/, ingest.py). Exact pins so the
+# Docker image, CI and every developer machine run the same versions.
+# Upgrade deliberately: bump a pin, run `bash scripts/verify.sh --all`.
+# Dev/test tools live in requirements-dev.txt.
+bcrypt==5.0.0
+email-validator==2.3.0
+fastapi==0.127.0
+google-genai==3.0.0
+numpy==2.2.3
+pillow==11.1.0
+pydantic==2.12.5
+pydantic-settings==2.12.0
+PyJWT==2.10.1
+pymupdf==2.1
+python-dotenv==1.1.0
+python-multipart==0.0.21
+PyYAML==6.0.3
+qdrant-client==1.20.0
+uvicorn==0.40.0

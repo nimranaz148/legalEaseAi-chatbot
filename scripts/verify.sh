@@ -90,7 +90,7 @@ case "$MODE" in
       esac
     done ;;
   changed)
-    touched '^(api|core|tests|evals)/|^ingest\.py$|^laws\.yaml$|^requirements\.txt$|^pytest\.ini$' && select_lane api
+    touched '^(api|core|tests|evals)/|^ingest\.py$|^laws\.yaml$|^requirements(-dev)?\.txt$|^pytest\.ini$' && select_lane api
     touched '^web/' && select_lane web
     touched '^\.github/workflows/|^scripts/' && select_lane infra
     ;;

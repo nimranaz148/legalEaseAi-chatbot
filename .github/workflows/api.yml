@@ -10,7 +10,7 @@ on:
       - "evals/**"
       - "ingest.py"
       - "laws.yaml"
-      - "requirements.txt"
+      - "requirements*.txt"
       - "pytest.ini"
       - ".github/workflows/api.yml"
       - "scripts/verify.sh"
@@ -23,7 +23,7 @@ on:
       - "evals/**"
       - "ingest.py"
       - "laws.yaml"
-      - "requirements.txt"
+      - "requirements*.txt"
       - "pytest.ini"
       - ".github/workflows/api.yml"
       - "scripts/verify.sh"
@@ -47,6 +47,6 @@ jobs:
           python-version: "3.11"
           cache: pip
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements-dev.txt
       - name: Verify
         run: bash scripts/verify.sh --lane api

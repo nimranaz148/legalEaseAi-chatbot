@@ -91,6 +91,12 @@ def test_forwarded_header_used_from_trusted_proxy():
     assert get_client_ip(_request("127.0.0.1")) == "127.0.0.1"
 
 
+def test_trusted_proxies_accept_cidr_ranges(monkeypatch):
+    monkeypatch.setattr(config.get_settings(), "TRUSTED_PROXIES", "127.0.0.1,172.16.0.0/12")
+    assert get_client_ip(_request("172.18.0.5", "198.51.100.7")) == "198.51.100.7"
+    assert get_client_ip(_request("10.0.0.5", "198.51.100.7")) == "10.0.0.5"
+
+
 def test_public_rate_limit_is_per_forwarded_client(monkeypatch):
     monkeypatch.setattr(config.get_settings(), "PUBLIC_LLM_RATE_LIMIT_PER_MINUTE", 1)
     main_module._llm_request_log.clear()

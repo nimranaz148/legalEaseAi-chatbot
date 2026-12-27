@@ -2,6 +2,8 @@
 HTTP helpers shared by the API routers: client IP resolution behind trusted
 proxies, and size-limited upload reading.
 """
+import ipaddress
+
 from fastapi import HTTPException, Request, UploadFile, status
 
 from core.config import get_settings
@@ -9,8 +11,27 @@ from core.config import get_settings
 _READ_CHUNK = 1024 * 1024
 
 
-def _trusted_proxies() -> set[str]:
-    return {p.strip() for p in get_settings().TRUSTED_PROXIES.split(",") if p.strip()}
+def _trusted_networks() -> list:
+    """TRUSTED_PROXIES entries as networks: single IPs or CIDR ranges
+    (e.g. a docker-compose subnet such as 172.16.0.0/12)."""
+    nets = []
+    for entry in get_settings().TRUSTED_PROXIES.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(entry, strict=False))
+        except ValueError:
+            continue
+    return nets
+
+
+def _is_trusted(host: str, nets: list) -> bool:
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(addr.version == n.version and addr in n for n in nets)
 
 
 def get_client_ip(request: Request) -> str:
@@ -22,12 +43,12 @@ def get_client_ip(request: Request) -> str:
     a spoofed left-most entry cannot be used to pick an arbitrary IP.
     """
     peer = request.client.host if request.client else ""
-    trusted = _trusted_proxies()
-    if peer not in trusted:
+    nets = _trusted_networks()
+    if not _is_trusted(peer, nets):
         return peer or "unknown"
     hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
     for hop in reversed(hops):
-        if hop not in trusted:
+        if not _is_trusted(hop, nets):
             return hop
     return peer or "unknown"
 

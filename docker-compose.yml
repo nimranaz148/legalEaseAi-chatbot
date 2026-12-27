@@ -1,0 +1,71 @@
+# LegalEase full stack: Qdrant + API + web.
+#
+#   docker compose up -d --build                     # start the stack
+#   docker compose --profile setup run --rm ingest   # first run: index the statutes
+#   open http://localhost:3000
+#
+# Secrets come from ./.env (GEMINI_API_KEY, JWT_SECRET, optional SUPABASE_*).
+# Values under `environment:` override .env for the container topology.
+name: legalease
+
+x-api-env: &api-env
+  QDRANT_URL: http://qdrant:6333
+  CORS_ORIGINS: ${PUBLIC_WEB_ORIGIN:-http://localhost:3000}
+  # The web container proxies /api/backend/* to the API; trust its
+  # X-Forwarded-For from the compose network only.
+  TRUSTED_PROXIES: 127.0.0.1,::1,172.16.0.0/12
+  DEMO_MODE: "false"
+
+services:
+  qdrant:
+    image: ${QDRANT_IMAGE:-qdrant/qdrant:v1.20.0}
+    restart: unless-stopped
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    # Not published: only the API talks to Qdrant.
+
+  api:
+    build: .
+    image: legalease-api
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment: *api-env
+    volumes:
+      - app_data:/app/data
+    depends_on:
+      - qdrant
+    ports:
+      # Localhost only: the public entry point is the web app.
+      - "127.0.0.1:8000:8000"
+
+  web:
+    build:
+      context: ./web
+      args:
+        BACKEND_URL: http://api:8000
+    image: legalease-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+  # One-off indexing job: docker compose --profile setup run --rm ingest
+  ingest:
+    image: legalease-api
+    profiles: ["setup"]
+    env_file:
+      - path: .env
+        required: false
+    environment: *api-env
+    volumes:
+      - app_data:/app/data
+    depends_on:
+      - qdrant
+    command: ["python", "ingest.py", "run-all"]
+
+volumes:
+  qdrant_storage:
+  app_data:
