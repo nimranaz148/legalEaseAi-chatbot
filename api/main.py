@@ -18,6 +18,7 @@ from core.retrieve import retrieve_relevant_chunks
 from core.answer import generate_answer
 from core.llm import generate_text
 from core.ocr import ocr_gemini_vision
+from core.prompt_safety import UNTRUSTED_DATA_RULE, fence, neutralize
 from core.extract import should_use_ocr
 from core.user_docs import (
     get_user_documents,
@@ -334,7 +335,8 @@ SUMMARIZE_SYSTEM_PROMPT = (
     "4. ⚠️ **Risks, Liabilities & Penalties**: Default clauses, indemnities, breach consequences, and termination provisions.\n"
     "5. 📅 **Key Timelines & Dispute Resolution**: Deadlines, notice periods, arbitration/court jurisdiction.\n"
     "6. 💡 **Critical Legal Takeaways & Red Flags**: Top practical advice or potential legal issues to watch for.\n"
-    "Preserve statutory and clause citations when present. If the document is in Urdu, provide summary in clear Urdu; if English, in English; if bilingual, in English with key Urdu terms."
+    "Preserve statutory and clause citations when present. If the document is in Urdu, provide summary in clear Urdu; if English, in English; if bilingual, in English with key Urdu terms.\n"
+    + UNTRUSTED_DATA_RULE
 )
 
 DRAFT_SYSTEM_PROMPT = (
@@ -429,10 +431,12 @@ async def summarize_document(
     if len(extracted_text) > max_chars:
         truncated_text += "\n\n[...Document truncated for length...]"
 
-    prompt = f"DOCUMENT FILENAME: {filename}\nTOTAL PAGES: {page_count}\n"
+    # The uploaded document is untrusted: fence it so text inside it cannot
+    # pose as instructions (see core/prompt_safety.py).
+    prompt = ""
     if instructions:
-        prompt += f"USER SPECIAL FOCUS: {instructions}\n\n"
-    prompt += f"DOCUMENT TEXT CONTENT:\n{truncated_text}"
+        prompt += f"USER SPECIAL FOCUS: {neutralize(instructions)}\n\n"
+    prompt += fence("document", truncated_text, filename=filename, pages=page_count)
 
     try:
         summary_result = generate_text(prompt=prompt, system_instruction=SUMMARIZE_SYSTEM_PROMPT)

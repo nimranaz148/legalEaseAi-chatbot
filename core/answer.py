@@ -9,7 +9,8 @@ from typing import Optional
 from core.config import get_settings
 from core.schema import AskResponse, Chunk, Citation, DebugInfo
 from core.llm import generate_text
-from core.validate import validate_citations
+from core.validate import ground_answer_text, validate_citations
+from core.prompt_safety import UNTRUSTED_DATA_RULE, fence
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +24,20 @@ SYSTEM_INSTRUCTION = (
     "4. Always mention which statute each cited section belongs to.\n"
     "5. Reply in the same language the user used (English, Roman Urdu or Urdu script).\n"
     "6. When quoting statute text, quote exactly and keep quotes short.\n"
+    "7. Only mention section numbers that appear in the context blocks.\n"
     "Return ONLY valid JSON matching this schema: "
-    '{"found": bool, "answer": str, "citations": [{"id": str, "quote": str}]}'
+    '{"found": bool, "answer": str, "citations": [{"id": str, "quote": str}]}\n'
+    + UNTRUSTED_DATA_RULE
 )
+
+
+def build_context_prompt(question: str, chunks: list[Chunk]) -> str:
+    """Fences every context block and the question as untrusted data."""
+    blocks = [
+        fence("context_block", c.text, id=c.id, law=c.law_name, section=c.section, title=c.title)
+        for c in chunks
+    ]
+    return "Context:\n" + "\n\n".join(blocks) + "\n\n" + fence("question", question)
 
 
 def extract_json_payload(raw_text: str) -> dict:
@@ -61,17 +73,8 @@ def generate_answer(
             ) if debug_retrieved is not None else None
         )
 
-    # Build context blocks
-    context_blocks = []
-    ocr_pages_count = 0
-    for c in chunks:
-        if c.source == "ocr":
-            ocr_pages_count += 1
-        block = f"[{c.id}] {c.law_name} Section {c.section}: {c.title}\n{c.text}"
-        context_blocks.append(block)
-
-    full_context = "\n\n---\n\n".join(context_blocks)
-    user_prompt = f"Context:\n{full_context}\n\nQuestion: {question}"
+    ocr_pages_count = sum(1 for c in chunks if c.source == "ocr")
+    user_prompt = build_context_prompt(question, chunks)
 
     # LLM generation with retry
     raw_response = ""
@@ -145,14 +148,34 @@ def generate_answer(
             )
         )
 
+    # Answer-text grounding: drop sentences with unverified markers or
+    # section numbers that are not in the retrieved context.
+    grounded_answer, dropped = ground_answer_text(str(parsed.get("answer", "")), valid_citations, chunks)
+    if dropped:
+        logger.warning("Dropped %d ungrounded sentence(s) from answer: %s", len(dropped), dropped)
+    if not grounded_answer:
+        return AskResponse(
+            answer=settings.NO_DATA_TEXT,
+            citations=[],
+            found=False,
+            disclaimer=settings.DISCLAIMER_TEXT,
+            debug=DebugInfo(
+                rewritten_query=rewritten_query,
+                retrieved=debug_retrieved or [],
+                ocr_pages_used=ocr_pages_count,
+                dropped_sentences=dropped,
+            )
+        )
+
     return AskResponse(
-        answer=parsed.get("answer", ""),
+        answer=grounded_answer,
         citations=valid_citations,
         found=True,
         disclaimer=settings.DISCLAIMER_TEXT,
         debug=DebugInfo(
             rewritten_query=rewritten_query,
             retrieved=debug_retrieved or [],
-            ocr_pages_used=ocr_pages_count
+            ocr_pages_used=ocr_pages_count,
+            dropped_sentences=dropped,
         )
     )

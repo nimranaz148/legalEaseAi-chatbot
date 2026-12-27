@@ -48,6 +48,8 @@ class DebugInfo(BaseModel):
     rewritten_query: Optional[str] = None
     retrieved: list[dict[str, Any]] = Field(default_factory=list)
     ocr_pages_used: int = 0
+    # Answer sentences removed by the grounding check (core/validate.py).
+    dropped_sentences: list[str] = Field(default_factory=list)
 
 
 class AskResponse(BaseModel):

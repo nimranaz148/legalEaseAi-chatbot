@@ -73,3 +73,64 @@ def validate_citations(
         valid_citations.append(enriched)
 
     return valid_citations, rejections
+
+
+# ================= Answer-text grounding =================
+# Citations alone are not enough: a model can return one valid citation and
+# still invent a section number or cite a block it was never given. These
+# checks are generic (no statute names) and need no extra LLM call.
+
+# Inline citation marker the model is told to use, e.g. [law_id:73] or [law_id:2#4].
+CITE_MARKER = re.compile(r"\[\s*([A-Za-z0-9_\-]+:[0-9A-Za-z#\-]+)\s*\]")
+# A section/article reference in English, Roman Urdu or Urdu script.
+SECTION_MENTION = re.compile(
+    r"(?:\b(?:sections?|secs?\.?|s\.|articles?|arts?\.?|dafa|dafah)\s*|دفعہ\s*)(\d+[A-Z]{0,2})\b",
+    re.IGNORECASE,
+)
+_NUMBER = re.compile(r"\b(\d+[A-Z]{0,2})\b")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?۔])\s+")
+
+
+def _id_matches(cid: str, allowed: set[str]) -> bool:
+    if cid in allowed:
+        return True
+    return any(a.startswith(cid + "#") or cid.startswith(a + "#") for a in allowed)
+
+
+def ground_answer_text(
+    answer: str,
+    valid_citations: list[Citation],
+    retrieved_chunks: list[Chunk],
+) -> tuple[str, list[str]]:
+    """Removes sentences that are not grounded in the retrieved context.
+
+    A sentence is dropped when it
+      * carries an inline marker [id] that is not one of the verified citations, or
+      * names a section/article number that appears nowhere in the retrieved
+        chunks (neither as a chunk's section nor inside a chunk's text).
+    Returns (grounded_answer, dropped_sentences). An empty grounded answer
+    means nothing in the model's answer survived and the caller should refuse.
+    """
+    allowed_ids = {c.id for c in valid_citations}
+    known_numbers: set[str] = set()
+    for ch in retrieved_chunks:
+        known_numbers.add(ch.section.upper())
+        known_numbers.update(n.upper() for n in _NUMBER.findall(ch.text))
+
+    kept_lines: list[str] = []
+    dropped: list[str] = []
+    for line in answer.splitlines():
+        kept_sentences = []
+        for sentence in _SENTENCE_SPLIT.split(line):
+            bad_marker = any(not _id_matches(m, allowed_ids) for m in CITE_MARKER.findall(sentence))
+            bad_section = any(n.upper() not in known_numbers for n in SECTION_MENTION.findall(sentence))
+            if bad_marker or bad_section:
+                if sentence.strip():
+                    dropped.append(sentence.strip())
+            else:
+                kept_sentences.append(sentence)
+        kept_lines.append(" ".join(s for s in kept_sentences if s.strip()) if kept_sentences else "")
+
+    grounded = "\n".join(kept_lines).strip()
+    grounded = re.sub(r"\n{3,}", "\n\n", grounded)
+    return grounded, dropped
